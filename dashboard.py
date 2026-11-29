@@ -189,29 +189,29 @@ def build_page():
     display_names = {"pastebin": "Pastebin", "pastesio": "Pastes.io", "github": "GitHub", "dpaste": "Dpaste", "pastecode": "PasteCode", "gitlab": "GitLab", "ideone": "Ideone", "pastegg": "paste.gg"}
 
     recent = collect_recent(10)
-    recent_html = ""
-    if recent:
-        recent_html = '<div class="top-section" id="recent-section"><div class="top-header">recent detections</div>'
-        for mtime, source, label, _ in recent:
-            age = time.time() - mtime
-            if age < 60:
-                ts = "just now"
-            elif age < 3600:
-                ts = str(int(age // 60)) + "m ago"
-            elif age < 86400:
-                ts = str(int(age // 3600)) + "h ago"
-            elif age < YEAR_SECONDS:
-                ts = str(int(age // 86400)) + "d ago"
-            else:
-                ts = str(int(age // YEAR_SECONDS)) + "y ago"
-            recent_html += (
-                '<div class="recent-row">'
-                + '<span class="recent-time">' + ts + '</span>'
-                + '<span class="recent-source">' + icons.get(source, "") + " " + display_names.get(source, source) + '</span>'
-                + '<span class="recent-label">' + label + '</span>'
-                + '</div>\n'
-            )
-        recent_html += '</div>'
+    hidden = "" if recent else ' style="display: none;"'
+    recent_html = ('<div class="top-section" id="recent-section"' + hidden
+                   + '><div class="top-header">recent detections</div>')
+    for mtime, source, label, _ in recent:
+        age = time.time() - mtime
+        if age < 60:
+            ts = "just now"
+        elif age < 3600:
+            ts = str(int(age // 60)) + "m ago"
+        elif age < 86400:
+            ts = str(int(age // 3600)) + "h ago"
+        elif age < YEAR_SECONDS:
+            ts = str(int(age // 86400)) + "d ago"
+        else:
+            ts = str(int(age // YEAR_SECONDS)) + "y ago"
+        recent_html += (
+            '<div class="recent-row">'
+            + '<span class="recent-time">' + ts + '</span>'
+            + '<span class="recent-source">' + icons.get(source, "") + " " + display_names.get(source, source) + '</span>'
+            + '<span class="recent-label">' + label + '</span>'
+            + '</div>\n'
+        )
+    recent_html += '</div>'
 
     icons = {"pastebin": "📋", "pastesio": "📄", "github": "💻", "dpaste": "📝", "pastecode": "📌", "gitlab": "🦊", "ideone": "🧩", "pastegg": "🥚"}
     display_names = {"pastebin": "Pastebin", "pastesio": "Pastes.io", "github": "GitHub", "dpaste": "Dpaste", "pastecode": "PasteCode", "gitlab": "GitLab", "ideone": "Ideone", "pastegg": "paste.gg"}

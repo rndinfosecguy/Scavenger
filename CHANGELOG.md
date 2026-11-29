@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.5.2 — 2026-11-29
+
+### Fixed
+- **Live recent detections** — the recent-detections container is now always rendered (hidden when empty), so detections that appear after page load show up on the next 60s refresh.
+
 ## 3.5.1 — 2026-11-26
 
 ### Fixed
