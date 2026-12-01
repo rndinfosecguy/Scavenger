@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.6.0 — 2026-12-01
+
+### Added
+- **Archiving toggle** — `configs/archive.json` controls whether raw-paste archiving runs (`enabled`, default `true`). The threshold is fixed at 48000 files. Settings reload when the file changes; missing or invalid config falls back safely.
+
+### Changed
+- **Archive names and dashboard counts** — new archives include their exact paste count (`<source>_<timestamp>_n<count>.zip`). The dashboard sums those counts and uses 48000 for legacy zips.
+
 ## 3.5.2 — 2026-11-29
 
 ### Fixed

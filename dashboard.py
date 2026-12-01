@@ -1,6 +1,7 @@
 import datetime
 import http.server
 import os
+import re
 import signal
 import socket
 import sqlite3
@@ -10,6 +11,8 @@ import subprocess
 import sys
 import threading
 import time
+
+from classes.utility import ARCHIVE_THRESHOLD
 
 PORT = 8080
 HOST = "127.0.0.1"
@@ -56,16 +59,23 @@ def count_pastesio_attempts():
         return 0
 
 
-def count_archived(source, per_archive=48000):
-    """Estimate archived paste count: number of <source>_*.zip × per_archive."""
+def count_archived(source, per_archive=ARCHIVE_THRESHOLD):
+    """Sum embedded archive counts, falling back to per_archive for legacy zips."""
     count = 0
+    legacy = 0
     try:
-        for f in os.listdir("archive"):
-            if f.startswith(source + "_") and f.endswith(".zip"):
-                count += 1
+        entries = os.listdir("archive")
     except FileNotFoundError:
-        pass
-    return count * per_archive
+        return 0
+    for f in entries:
+        if not (f.startswith(source + "_") and f.endswith(".zip")):
+            continue
+        m = re.search(r'_n(\d+)(?:_\d+)?\.zip$', f)
+        if m:
+            count += int(m.group(1))
+        else:
+            legacy += 1
+    return count + legacy * per_archive
 
 
 def get_last_crawled(source):

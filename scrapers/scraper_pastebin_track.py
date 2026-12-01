@@ -42,7 +42,7 @@ while running[0]:
     divider("track round " + str(iterator))
     iterator += 1
 
-    log("INFO", "archiving raw_pastes if the fetch threshold is reached")
+    log("INFO", "checking archive threshold")
     tools.archivepastes("data/raw_pastes/pastebin")
 
     if not relevantUsers:

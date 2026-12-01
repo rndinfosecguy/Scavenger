@@ -38,7 +38,7 @@ while running[0]:
     except OSError:
         pass
 
-    log("INFO", "archiving raw_pastes if the fetch threshold is reached")
+    log("INFO", "checking archive threshold")
     tools.archivepastes("data/raw_pastes/pastegg")
 
     try:

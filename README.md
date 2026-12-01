@@ -1,7 +1,7 @@
 # Scavenger - OSINT Bot
 ![image](scavenger_logo.png)
 
-**v3.5.2** — [CHANGELOG](CHANGELOG.md)
+**v3.6.0** — [CHANGELOG](CHANGELOG.md)
 
 Multi-source OSINT credential-leak crawler for paste sites.
 
@@ -104,6 +104,7 @@ HTTPS at `https://127.0.0.1:8080`, auto-refreshes every 60s.
 - `configs/searchterms.txt` — one substring per line. Email:password detection is always on.
 - `configs/users.txt` — target usernames for pastebin (one per line).
 - `configs/pastesio.json` — pastes.io API key (optional) and tier (`"free"` or `"pro"`).
+- `configs/archive.json` — raw-paste archiving toggle: `enabled` (boolean).
 
 ## Collected Pastes
 
@@ -114,7 +115,7 @@ data/
 └── otherSensitivePastes      # Pastes with other sensitive data definded by searchterms.txt
 ```
 
-> As soon as the number of raw pastes for a source exceed 48000 files, they get zipped and moved to `archive/`.
+> When archiving is enabled and a source exceeds 48000 raw files, they are zipped and moved to `archive/`. Set `"enabled": false` in `configs/archive.json` to disable this.
 
 ## Files
 

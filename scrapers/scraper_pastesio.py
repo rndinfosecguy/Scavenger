@@ -118,6 +118,7 @@ while running[0]:
     except OSError:
         pass
 
+    log("INFO", "checking archive threshold")
     tools.archivepastes("data/raw_pastes/pastesio")
     pid = random_id()
     if tried.has(pid):

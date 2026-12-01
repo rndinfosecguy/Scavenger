@@ -1,6 +1,7 @@
 #!/usr/bin/python
 
 import datetime
+import json
 import os
 import random
 import re
@@ -32,12 +33,47 @@ LOG_LEVELS = {
     "ERROR": (Fore.RED, "✗"),
 }
 
+ARCHIVE_CONFIG = "configs/archive.json"
+DEFAULT_ARCHIVE_ENABLED = True
+ARCHIVE_THRESHOLD = 48000
+_archive_settings_cache = (None, DEFAULT_ARCHIVE_ENABLED)
+
 
 def log(level, message):
     """Print a single colorized, icon-tagged log line."""
     color, icon = LOG_LEVELS[level]
     timestamp = datetime.datetime.now().strftime("%H:%M:%S")
     print(Style.DIM + timestamp + Style.RESET_ALL + " " + color + icon + Style.RESET_ALL + " " + message)
+
+
+def load_archive_enabled():
+    """Return whether archiving is enabled in configs/archive.json."""
+    global _archive_settings_cache
+    try:
+        mtime = os.path.getmtime(ARCHIVE_CONFIG)
+    except FileNotFoundError:
+        return DEFAULT_ARCHIVE_ENABLED
+    except OSError as e:
+        log("WARN", "cannot read configs/archive.json (" + str(e) + ") - using default")
+        return DEFAULT_ARCHIVE_ENABLED
+
+    if _archive_settings_cache[0] == mtime:
+        return _archive_settings_cache[1]
+
+    try:
+        with open(ARCHIVE_CONFIG) as f:
+            cfg = json.load(f)
+        if not isinstance(cfg, dict):
+            raise ValueError("top-level value must be an object")
+        enabled = cfg.get("enabled", DEFAULT_ARCHIVE_ENABLED)
+        if not isinstance(enabled, bool):
+            raise ValueError("'enabled' must be true or false")
+    except (OSError, json.JSONDecodeError, ValueError) as e:
+        log("WARN", "invalid configs/archive.json (" + str(e) + ") - using default")
+        enabled = DEFAULT_ARCHIVE_ENABLED
+
+    _archive_settings_cache = (mtime, enabled)
+    return enabled
 
 
 def divider(title=""):
@@ -191,24 +227,35 @@ class ScavUtility:
         return matches
 
     def archivepastes(self, directory):
-        source = os.path.basename(os.path.normpath(directory))
-        pastecount = len([name for name in os.listdir(directory) if os.path.isfile(os.path.join(directory, name))])
-        if pastecount > 48000:
-            archivepath = source + "_" + str(time.time()) + ".zip"
+        if not load_archive_enabled():
+            return False
+        try:
+            names = [name for name in os.listdir(directory)
+                     if os.path.isfile(os.path.join(directory, name))]
+        except FileNotFoundError:
+            return False
+
+        pastecount = len(names)
+        if pastecount > ARCHIVE_THRESHOLD:
+            source = os.path.basename(os.path.normpath(directory))
+            stamp = str(time.time())
+            archivepath = source + "_" + stamp + "_n" + str(pastecount) + ".zip"
             suffix = 1
             while os.path.exists(archivepath):
-                archivepath = source + "_" + str(time.time()) + "_" + str(suffix) + ".zip"
+                archivepath = (source + "_" + stamp + "_n" + str(pastecount)
+                               + "_" + str(suffix) + ".zip")
                 suffix += 1
             with zipfile.ZipFile(archivepath, "w", zipfile.ZIP_DEFLATED) as archive:
-                for name in os.listdir(directory):
+                for name in names:
                     filepath = os.path.join(directory, name)
-                    if os.path.isfile(filepath):
-                        archive.write(filepath, filepath)
+                    archive.write(filepath, filepath)
+            os.makedirs("archive", exist_ok=True)
             shutil.move(archivepath, "archive/")
-            for name in os.listdir(directory):
-                filepath = os.path.join(directory, name)
-                if os.path.isfile(filepath):
-                    os.remove(filepath)
+            for name in names:
+                os.remove(os.path.join(directory, name))
+            log("OK", "archived " + str(pastecount) + " raw paste(s) from " + source)
+            return True
+        return False
 
 
 class DatabaseTracker:
@@ -369,7 +416,7 @@ def run_scraper(
             session = make_session()
 
         divider(session_name + " pass")
-        log("INFO", "archiving raw_pastes if the fetch threshold is reached")
+        log("INFO", "checking archive threshold")
         tools.archivepastes("data/raw_pastes/" + sdir)
 
         try:

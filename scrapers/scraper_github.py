@@ -33,7 +33,7 @@ while running[0]:
     session = requests.session()
     session.headers.update({"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"})
     divider("gist pass")
-    log("INFO", "archiving raw_pastes if the fetch threshold is reached")
+    log("INFO", "checking archive threshold")
     tools.archivepastes("data/raw_pastes/github")
 
     try:
