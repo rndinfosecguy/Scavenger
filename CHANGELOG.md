@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.6.1 — 2026-12-05
+
+### Fixed
+- **Tweetbot batch queue** — pending batches now reload each pass, deduplicate queued IDs, and preserve the 4-hour timeout across restarts.
+- **Tweetbot Ideone links** — source-aware ID extraction prevents trailing digits from truncating Ideone IDs.
+- **`setup.sh` Debian/Ubuntu detection** — `apt-get` now matches the package-manager case.
+- **Legacy database migration** — removed the invalid `PRAGMA database` lookup that caused a `TypeError`.
+- **Pastebin track reliability** — added request timeouts and HTTP status checks before writing or analyzing pastes.
+- **Dashboard live sections** — the top-detected list and pastes.io attempt count now update through `/api/stats`.
+- **pastes.io archiving** — archive checks are throttled to once every 5 minutes instead of every random-ID attempt.
+
 ## 3.6.0 — 2026-12-01
 
 ### Added

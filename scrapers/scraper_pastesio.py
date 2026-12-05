@@ -35,6 +35,8 @@ if API_KEY:
 
 tried = DatabaseTracker("logs/tracker.db", table="tried_pastesio")
 CHARS = string.ascii_letters + string.digits
+ARCHIVE_CHECK_INTERVAL = 300
+last_archive_check = 0.0
 
 
 def random_id():
@@ -118,8 +120,11 @@ while running[0]:
     except OSError:
         pass
 
-    log("INFO", "checking archive threshold")
-    tools.archivepastes("data/raw_pastes/pastesio")
+    now = time.time()
+    if now - last_archive_check >= ARCHIVE_CHECK_INTERVAL:
+        log("INFO", "checking archive threshold")
+        tools.archivepastes("data/raw_pastes/pastesio")
+        last_archive_check = now
     pid = random_id()
     if tried.has(pid):
         continue

@@ -263,6 +263,7 @@ class DatabaseTracker:
 
     def __init__(self, db_path, table="pastes", legacy_log=None):
         self.table = table
+        self.db_path = db_path
         self.conn = sqlite3.connect(db_path)
         self.conn.execute("CREATE TABLE IF NOT EXISTS " + table + " (id TEXT PRIMARY KEY)")
         if legacy_log and os.path.exists(legacy_log):
@@ -275,7 +276,7 @@ class DatabaseTracker:
             self.conn.execute("INSERT OR IGNORE INTO " + self.table + " VALUES (?)", (pid,))
         self.conn.commit()
         os.remove(path)
-        log("OK", "migrated " + os.path.basename(path) + " → " + os.path.basename(self.conn.execute("PRAGMA database").fetchone()[0]))
+        log("OK", "migrated " + os.path.basename(path) + " → " + os.path.basename(self.db_path))
 
     def has(self, paste_id):
         return self.conn.execute("SELECT 1 FROM " + self.table + " WHERE id = ?", (paste_id,)).fetchone() is not None

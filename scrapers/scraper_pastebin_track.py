@@ -61,8 +61,11 @@ while running[0]:
             break
         try:
             log("INFO", "checking user '" + user + "'")
-            response = session.get("https://pastebin.com/u/" + user)
-            response = response.text
+            user_response = session.get("https://pastebin.com/u/" + user, timeout=15)
+            if user_response.status_code != 200:
+                log("WARN", "user '" + user + "' returned " + str(user_response.status_code) + " — skipping")
+                continue
+            response = user_response.text
 
             existsCounter = 0
             newcounter = 0
@@ -78,15 +81,17 @@ while running[0]:
 
                 log("INFO", "crawling " + paste_id)
                 try:
-                    curPaste = session.get("https://pastebin.com/raw/" + paste_id)
+                    curPaste = session.get("https://pastebin.com/raw/" + paste_id, timeout=10)
+                    if curPaste.status_code != 200:
+                        log("WARN", "pastebin " + paste_id + " returned " + str(curPaste.status_code) + " — skipping")
+                        continue
                     pastecontent = curPaste.content.decode('utf-8', errors='replace')
 
                     matches = tools.analyze_content(pastecontent.splitlines(), searchTerms)
 
                     pastepath = "data/raw_pastes/pastebin/" + paste_id
-                    f = open(pastepath, "wb")
-                    f.write(curPaste.content)
-                    f.close()
+                    with open(pastepath, "wb") as f:
+                        f.write(curPaste.content)
                     newcounter += 1
 
                     for category, value, _ in matches:

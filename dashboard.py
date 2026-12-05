@@ -181,26 +181,26 @@ def build_page():
 
     top_types = collect_top_types(10)
     top_total = max((c for _, c in top_types), default=1)
-    top_html = ""
-    if top_types:
-        top_html = '<div class="top-section"><div class="top-header">top detected</div>'
-        for label, count in top_types:
-            bar_pct = count / top_total * 100
-            top_html += (
-                '<div class="top-row">'
-                + '<span class="top-label">' + label + '</span>'
-                + '<span class="top-bar"><span class="top-fill" style="width: ' + str(bar_pct) + '%;"></span></span>'
-                + '<span class="top-count">' + fm(count) + '</span>'
-                + '</div>\n'
-            )
-        top_html += '</div>'
+    top_hidden = "" if top_types else ' style="display: none;"'
+    top_html = ('<div class="top-section" id="top-section"' + top_hidden
+                + '><div class="top-header">top detected</div>')
+    for label, count in top_types:
+        bar_pct = count / top_total * 100
+        top_html += (
+            '<div class="top-row">'
+            + '<span class="top-label">' + label + '</span>'
+            + '<span class="top-bar"><span class="top-fill" style="width: ' + str(bar_pct) + '%;"></span></span>'
+            + '<span class="top-count">' + fm(count) + '</span>'
+            + '</div>\n'
+        )
+    top_html += '</div>'
 
     icons = {"pastebin": "📋", "pastesio": "📄", "github": "💻", "dpaste": "📝", "pastecode": "📌", "gitlab": "🦊", "ideone": "🧩", "pastegg": "🥚"}
     display_names = {"pastebin": "Pastebin", "pastesio": "Pastes.io", "github": "GitHub", "dpaste": "Dpaste", "pastecode": "PasteCode", "gitlab": "GitLab", "ideone": "Ideone", "pastegg": "paste.gg"}
 
     recent = collect_recent(10)
-    hidden = "" if recent else ' style="display: none;"'
-    recent_html = ('<div class="top-section" id="recent-section"' + hidden
+    recent_hidden = "" if recent else ' style="display: none;"'
+    recent_html = ('<div class="top-section" id="recent-section"' + recent_hidden
                    + '><div class="top-header">recent detections</div>')
     for mtime, source, label, _ in recent:
         age = time.time() - mtime
@@ -237,7 +237,11 @@ def build_page():
         row_class = " src-row-offline" if not online else ""
         status_dot = "<span class=\"dot-online\" data-field=\"state\">● online</span>" if online else "<span class=\"dot-offline\" data-field=\"state\">● offline</span>"
         _, last_str = get_last_crawled(name)
-        tries = " <span class=\"attempts\">[" + fm(pio) + " tries]</span>" if name == "pastesio" and pio else ""
+        tries = ""
+        if name == "pastesio":
+            tries_hidden = "" if pio else ' style="display: none;"'
+            tries = (' <span class="attempts" data-field="tries"' + tries_hidden
+                     + ">[" + fm(pio) + " tries]</span>")
         sources_rows += (
             "<div class=\"src-row" + row_class + "\" data-source=\"" + name + "\">"
             + "<span class=\"src-cell src-cell-icon\">" + icons[name] + "</span>"
@@ -589,6 +593,20 @@ document.getElementById('total-raw').textContent=c(d.totals.raw);
 document.getElementById('total-pw').textContent=c(d.totals.pw);
 document.getElementById('total-sec').textContent=c(d.totals.sec);
 function setField(row,name,value){var el=row.querySelector('[data-field="'+name+'"]');if(el)el.textContent=value;}
+function applyTop(top){
+var ts=document.getElementById('top-section');
+if(!ts)return;
+if(!top||!top.length){ts.innerHTML='';ts.style.display='none';return;}
+var max=1;
+for(var i=0;i<top.length;i++){if(top[i].count>max)max=top[i].count;}
+var h='<div class="top-header">top detected</div>';
+for(var j=0;j<top.length;j++){
+var pct=top[j].count/max*100;
+h+='<div class="top-row"><span class="top-label">'+top[j].label+'</span><span class="top-bar"><span class="top-fill" style="width: '+pct+'%;"></span></span><span class="top-count">'+c(top[j].count)+'</span></div>';
+}
+ts.innerHTML=h;ts.style.display='';
+}
+applyTop(d.top);
 if(d.sources)for(var i=0;i<d.sources.length;i++){
 var s=d.sources[i],row=document.querySelector('[data-source="'+s.name+'"]');
 if(!row)continue;
@@ -600,6 +618,8 @@ setField(row,'last',s.last);
 var dot=row.querySelector('[data-field="state"]');
 if(dot){dot.className=s.online?'dot-online':'dot-offline';dot.textContent=s.online?'● online':'● offline';}
 }
+var pio=document.querySelector('[data-source="pastesio"] [data-field="tries"]');
+if(pio){pio.textContent='['+c(d.pio)+' tries]';pio.style.display=d.pio?'':'none';}
 var rs=document.getElementById('recent-section');
 if(rs){
 var recent=d.recent||[];

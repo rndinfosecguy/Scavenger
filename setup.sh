@@ -36,7 +36,7 @@ detect_pkg_manager() {
 
 PKG_MANAGER="$(detect_pkg_manager)"
 case "$PKG_MANAGER" in
-    apt)     PKG_PYTHON="python3";     PKG_PIP="python3-pip"; PKG_EDITOR="vim-tiny"    ;;
+    apt-get) PKG_PYTHON="python3";     PKG_PIP="python3-pip"; PKG_EDITOR="vim-tiny"    ;;
     dnf)     PKG_PYTHON="python3";     PKG_PIP="python3-pip"; PKG_EDITOR="vim-minimal" ;;
     yum)     PKG_PYTHON="python3";     PKG_PIP="python3-pip"; PKG_EDITOR="vim-minimal" ;;
     pacman)  PKG_PYTHON="python3";     PKG_PIP="python-pip";  PKG_EDITOR="vim"         ;;
@@ -51,7 +51,7 @@ esac
 
 install_pkg() {
     case "$PKG_MANAGER" in
-        apt)    sudo_if_needed apt-get install -y "$1" ;;
+        apt-get) sudo_if_needed apt-get install -y "$1" ;;
         dnf)    sudo_if_needed dnf install -y "$1" ;;
         yum)    sudo_if_needed yum install -y "$1" ;;
         pacman) sudo_if_needed pacman -S --noconfirm "$1" ;;
@@ -104,7 +104,7 @@ else
 fi
 
 if [ -n "$MISSING_PKGS" ]; then
-    if [ "$PKG_MANAGER" = "apt" ]; then
+    if [ "$PKG_MANAGER" = "apt-get" ]; then
         echo "==> refreshing apt metadata (apt-get update)"
         sudo_if_needed apt-get update -qq
     fi
