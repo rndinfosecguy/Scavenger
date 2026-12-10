@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.7.0 — 2026-12-10
+
+### Changed
+- **Dashboard visual redesign** — refined terminal-ledger presentation with a wider layout, asymmetric readout, monogram source tags, intentional typography/spacing, live sync status, designed empty states, and responsive stacked source rows. Removed decorative section numbering, redundant tagline, live-feed/sync chips, and secondary cache labels; aligned readout values, improved metadata legibility, and reduced animation noise. Emoji source icons were replaced with typographic tags.
+
 ## 3.6.1 — 2026-12-05
 
 ### Fixed

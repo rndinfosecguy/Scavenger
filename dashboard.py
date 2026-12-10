@@ -21,6 +21,39 @@ CACHE_TTL = 15
 
 SOURCES = ["pastebin", "pastesio", "github", "dpaste", "pastecode", "gitlab", "ideone", "pastegg"]
 
+SOURCE_TAGS = {
+    "pastebin": "PB",
+    "pastesio": "PS",
+    "github": "GH",
+    "dpaste": "DP",
+    "pastecode": "PC",
+    "gitlab": "GL",
+    "ideone": "ID",
+    "pastegg": "PG",
+}
+
+SOURCE_LABELS = {
+    "pastebin": "Pastebin",
+    "pastesio": "Pastes.io",
+    "github": "GitHub",
+    "dpaste": "Dpaste",
+    "pastecode": "PasteCode",
+    "gitlab": "GitLab",
+    "ideone": "Ideone",
+    "pastegg": "paste.gg",
+}
+
+SOURCE_ORDER = {
+    "pastebin": 0,
+    "pastesio": 1,
+    "github": 2,
+    "dpaste": 3,
+    "pastecode": 4,
+    "gitlab": 5,
+    "ideone": 6,
+    "pastegg": 7,
+}
+
 DATA_DIRS = {
     "raw": "data/raw_pastes",
     "passwords": "data/files_with_passwords",
@@ -181,61 +214,66 @@ def build_page():
 
     top_types = collect_top_types(10)
     top_total = max((c for _, c in top_types), default=1)
-    top_hidden = "" if top_types else ' style="display: none;"'
-    top_html = ('<div class="top-section" id="top-section"' + top_hidden
-                + '><div class="top-header">top detected</div>')
-    for label, count in top_types:
-        bar_pct = count / top_total * 100
-        top_html += (
-            '<div class="top-row">'
-            + '<span class="top-label">' + label + '</span>'
-            + '<span class="top-bar"><span class="top-fill" style="width: ' + str(bar_pct) + '%;"></span></span>'
-            + '<span class="top-count">' + fm(count) + '</span>'
-            + '</div>\n'
-        )
-    top_html += '</div>'
-
-    icons = {"pastebin": "📋", "pastesio": "📄", "github": "💻", "dpaste": "📝", "pastecode": "📌", "gitlab": "🦊", "ideone": "🧩", "pastegg": "🥚"}
-    display_names = {"pastebin": "Pastebin", "pastesio": "Pastes.io", "github": "GitHub", "dpaste": "Dpaste", "pastecode": "PasteCode", "gitlab": "GitLab", "ideone": "Ideone", "pastegg": "paste.gg"}
+    top_html = ('<div class="top-section panel-top" id="top-section">'
+                '<div class="panel-head"><span class="panel-title">Top detected</span>'
+                '<span class="panel-meta">by category</span></div>'
+                '<div class="panel-body" id="top-body">')
+    if top_types:
+        for rank, (label, count) in enumerate(top_types, 1):
+            bar_pct = count / top_total * 100
+            top_html += (
+                '<div class="top-row">'
+                + '<span class="top-rank">' + str(rank).zfill(2) + '</span>'
+                + '<span class="top-label">' + label + '</span>'
+                + '<span class="top-bar"><span class="top-fill" style="width: ' + str(bar_pct) + '%;"></span></span>'
+                + '<span class="top-count">' + fm(count) + '</span>'
+                + '</div>\n'
+            )
+    else:
+        top_html += '<div class="empty">No detections recorded yet.</div>'
+    top_html += '</div></div>'
 
     recent = collect_recent(10)
-    recent_hidden = "" if recent else ' style="display: none;"'
-    recent_html = ('<div class="top-section" id="recent-section"' + recent_hidden
-                   + '><div class="top-header">recent detections</div>')
-    for mtime, source, label, _ in recent:
-        age = time.time() - mtime
-        if age < 60:
-            ts = "just now"
-        elif age < 3600:
-            ts = str(int(age // 60)) + "m ago"
-        elif age < 86400:
-            ts = str(int(age // 3600)) + "h ago"
-        elif age < YEAR_SECONDS:
-            ts = str(int(age // 86400)) + "d ago"
-        else:
-            ts = str(int(age // YEAR_SECONDS)) + "y ago"
-        recent_html += (
-            '<div class="recent-row">'
-            + '<span class="recent-time">' + ts + '</span>'
-            + '<span class="recent-source">' + icons.get(source, "") + " " + display_names.get(source, source) + '</span>'
-            + '<span class="recent-label">' + label + '</span>'
-            + '</div>\n'
-        )
-    recent_html += '</div>'
+    recent_html = ('<div class="top-section panel-recent" id="recent-section">'
+                   '<div class="panel-head"><span class="panel-title">Recent detections</span>'
+                   '<span class="panel-meta">latest first</span></div>'
+                   '<div class="panel-body" id="recent-body">')
+    if recent:
+        for mtime, source, label, _ in recent:
+            age = time.time() - mtime
+            if age < 60:
+                ts = "just now"
+            elif age < 3600:
+                ts = str(int(age // 60)) + "m ago"
+            elif age < 86400:
+                ts = str(int(age // 3600)) + "h ago"
+            elif age < YEAR_SECONDS:
+                ts = str(int(age // 86400)) + "d ago"
+            else:
+                ts = str(int(age // YEAR_SECONDS)) + "y ago"
+            recent_html += (
+                '<div class="recent-row">'
+                + '<span class="recent-time">' + ts + '</span>'
+                + '<span class="recent-source"><span class="src-mark src-mark-sm">' + SOURCE_TAGS.get(source, "?") + '</span>' + SOURCE_LABELS.get(source, source) + '</span>'
+                + '<span class="recent-label">' + label + '</span>'
+                + '</div>\n'
+            )
+    else:
+        recent_html += '<div class="empty">No detections recorded yet.</div>'
+    recent_html += '</div></div>'
 
-    icons = {"pastebin": "📋", "pastesio": "📄", "github": "💻", "dpaste": "📝", "pastecode": "📌", "gitlab": "🦊", "ideone": "🧩", "pastegg": "🥚"}
-    display_names = {"pastebin": "Pastebin", "pastesio": "Pastes.io", "github": "GitHub", "dpaste": "Dpaste", "pastecode": "PasteCode", "gitlab": "GitLab", "ideone": "Ideone", "pastegg": "paste.gg"}
-    source_order = {"pastebin": 0, "pastesio": 1, "github": 2, "dpaste": 3, "pastecode": 4, "gitlab": 5, "ideone": 6, "pastegg": 7}
+    labels_row = '<div class="src-row src-header"><span class="src-cell src-cell-icon"></span><span class="src-cell src-cell-name">source</span><span class="src-cell src-cell-num raw">raw</span><span class="src-cell src-cell-num pw">pw</span><span class="src-cell src-cell-num sec">sec</span><span class="src-cell src-cell-tail">status</span></div>'
 
-    labels_row = '<div class="src-row src-header"><span class="src-cell src-cell-icon"></span><span class="src-cell src-cell-name">source</span><span class="src-cell src-cell-num">raw</span><span class="src-cell src-cell-num">pw</span><span class="src-cell src-cell-num">sec</span><span class="src-cell src-cell-tail">scraper status</span></div>'
-
-    rows_sorted = sorted(rows, key=lambda r: source_order.get(r[0], 99))
+    rows_sorted = sorted(rows, key=lambda r: SOURCE_ORDER.get(r[0], 99))
     sources_rows = ""
     for name, raw, pw, sec in rows_sorted:
-        label = display_names[name]
+        label = SOURCE_LABELS[name]
         online = source_is_online(name)
         row_class = " src-row-offline" if not online else ""
-        status_dot = "<span class=\"dot-online\" data-field=\"state\">● online</span>" if online else "<span class=\"dot-offline\" data-field=\"state\">● offline</span>"
+        status_class = "dot-online" if online else "dot-offline"
+        status_text = "online" if online else "offline"
+        status_dot = ('<span class="' + status_class + '" data-field="state">'
+                      + status_text + '</span>')
         _, last_str = get_last_crawled(name)
         tries = ""
         if name == "pastesio":
@@ -244,11 +282,11 @@ def build_page():
                      + ">[" + fm(pio) + " tries]</span>")
         sources_rows += (
             "<div class=\"src-row" + row_class + "\" data-source=\"" + name + "\">"
-            + "<span class=\"src-cell src-cell-icon\">" + icons[name] + "</span>"
+            + "<span class=\"src-cell src-cell-icon\"><span class=\"src-mark\">" + SOURCE_TAGS[name] + "</span></span>"
             + "<span class=\"src-cell src-cell-name\">" + label + tries + "</span>"
-            + "<span class=\"src-cell src-cell-num\" data-field=\"raw\">" + fm(raw) + "</span>"
-            + "<span class=\"src-cell src-cell-num pw\" data-field=\"pw\">" + fm(pw) + "</span>"
-            + "<span class=\"src-cell src-cell-num sec\" data-field=\"sec\">" + fm(sec) + "</span>"
+            + "<span class=\"src-cell src-cell-num raw\" data-field=\"raw\" data-label=\"raw\">" + fm(raw) + "</span>"
+            + "<span class=\"src-cell src-cell-num pw\" data-field=\"pw\" data-label=\"pw\">" + fm(pw) + "</span>"
+            + "<span class=\"src-cell src-cell-num sec\" data-field=\"sec\" data-label=\"sec\">" + fm(sec) + "</span>"
             + "<span class=\"src-cell src-cell-tail\">"
             + status_dot
             + "<span class=\"crawled-at\" data-field=\"last\">" + last_str + "</span>"
@@ -263,38 +301,40 @@ def build_page():
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>scavenger :: dashboard</title>
 <style>
-  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,600;0,700;1,400&display=swap');
+  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap');
 
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
   :root {
-    --bg:       #0a0a0e;
-    --bg-panel:#0f0f14;
-    --fg:       #c0c4d0;
-    --fg-dim:   #555770;
-    --fg-bright:#e0e4f0;
-    --green:    #00ff41;
-    --blue:     #58a6ff;
-    --purple:   #bc8cff;
-    --red:      #e06c75;
-    --orange:   #f0883e;
-    --gitlab-orange: #fc6d26;
-    --border:   #1a1a28;
-    --glow-green: 0 0 6px rgba(0,255,65,0.15);
+    --bg:         #08090b;
+    --panel:      #0c0e10;
+    --panel-2:    #101315;
+    --ink:        #d4d8cf;
+    --ink-bright: #eef2e6;
+    --muted:      #767c72;
+    --dim:        #4b514a;
+    --line:       #1a201b;
+    --line-strong:#283029;
+    --green:      #a8ff60;
+    --cyan:       #72cfe0;
+    --violet:     #b7a4ff;
+    --amber:      #d9ad63;
+    --red:        #e06c75;
   }
 
+  html { background: var(--bg); }
   body {
     font-family: "JetBrains Mono", "Fira Code", "Cascadia Code", "Courier New", monospace;
     background: var(--bg);
-    color: var(--fg);
+    color: var(--ink);
+    min-height: 100vh;
+    line-height: 1.45;
+    padding: 1.6rem 1.2rem 2rem;
     display: flex;
     justify-content: center;
-    padding: 2rem 1rem;
-    min-height: 100vh;
-    line-height: 1.5;
+    font-feature-settings: "tnum" 1, "zero" 1;
   }
 
-  /* CRT scan-line overlay */
   body::after {
     content: "";
     position: fixed;
@@ -302,313 +342,493 @@ def build_page():
     pointer-events: none;
     background: repeating-linear-gradient(
       0deg,
-      rgba(0,0,0,0.03) 0px,
-      rgba(0,0,0,0.03) 1px,
+      rgba(255,255,255,0.012) 0px,
+      rgba(255,255,255,0.012) 1px,
       transparent 1px,
-      transparent 3px
+      transparent 4px
     );
     z-index: 999;
   }
 
-  .app { width: min(820px, 100%); }
+  .app { width: min(1180px, 100%); }
 
-  /* ===== HEADER ===== */
-  .header {
-    margin-bottom: 1.5rem;
+  /* ===== MASTHEAD ===== */
+  .masthead {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
-    line-height: 1;
+    justify-content: space-between;
+    gap: 1.5rem;
+    padding-bottom: 1rem;
+    border-bottom: 1px solid var(--line-strong);
   }
-  .header .logo {
-    width: 13rem;
-    height: 4rem;
-    background: url("scavenger_logo.png") no-repeat center;
+  .brand { display: flex; align-items: center; gap: 1rem; min-width: 0; }
+  .logo {
+    width: 9.5rem;
+    height: 3rem;
+    background: url("scavenger_logo.png") no-repeat left center;
     background-size: contain;
-    border: 0;
+    flex: 0 0 auto;
   }
-  .header .status {
-    font-size: 0.6rem;
-    color: var(--fg-dim);
-    letter-spacing: 0.05em;
-    margin-left: auto;
-  }
-
-  /* ===== OVERVIEW CARDS ===== */
-  .stat-cards {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 0.6rem;
-    margin-bottom: 1.5rem;
-  }
-  .stat-card {
-    background: var(--bg-panel);
-    border: 1px solid var(--border);
-    padding: 0.85rem 1rem;
-    text-align: center;
-  }
-  .stat-card .num {
-    font-size: 1.6rem;
-    font-weight: 700;
-    font-variant-numeric: tabular-nums;
-    line-height: 1.2;
-  }
-  .stat-card .num.raw-num { color: var(--blue); }
-  .stat-card .num.pw-num  { color: var(--green); }
-  .stat-card .num.sec-num { color: var(--purple); }
-  .stat-card .label {
-    font-size: 0.6rem;
-    color: var(--fg-dim);
+  .brand-meta { display: flex; align-items: center; min-width: 0; }
+  .eyebrow {
+    font-size: .52rem;
+    letter-spacing: .16em;
     text-transform: uppercase;
-    letter-spacing: 0.12em;
-    margin-top: 0.2rem;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .masthead-status {
+    display: flex;
+    align-items: center;
+    gap: 1.1rem;
+    font-size: .58rem;
+    letter-spacing: .04em;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .last-sync { color: var(--muted); }
+
+  /* ===== READOUT ===== */
+  .readout {
+    display: grid;
+    grid-template-columns: 1.5fr 1fr 1fr;
+    border-bottom: 1px solid var(--line-strong);
+    margin-bottom: 1.8rem;
+  }
+  .readout > div { padding-top: 1.2rem; padding-bottom: 1.1rem; }
+  .readout-primary { padding-left: 0; }
+  .readout-item { border-left: 1px solid var(--line); padding-left: 1.6rem; }
+  .readout-label {
+    font-size: .55rem;
+    text-transform: uppercase;
+    letter-spacing: .15em;
+    color: var(--muted);
+  }
+  .readout-value {
+    display: flex;
+    align-items: flex-end;
+    min-height: 3.2rem;
+    margin-top: .25rem;
+    font-size: 2.2rem;
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: -.045em;
+    color: var(--ink-bright);
+    font-variant-numeric: tabular-nums;
+  }
+  .readout-primary .readout-value { font-size: 3.2rem; }
+  .readout-value.raw-num { color: var(--cyan); }
+  .readout-value.pw-num { color: var(--green); }
+  .readout-value.sec-num { color: var(--violet); }
+  .readout-note {
+    margin-top: .45rem;
+    font-size: .6rem;
+    color: var(--muted);
+    letter-spacing: .02em;
   }
 
   /* ===== SOURCE TABLE ===== */
   .src-table {
-    border: 1px solid var(--border);
-    background: var(--bg-panel);
-    overflow: hidden;
+    border-top: 1px solid var(--line-strong);
+    border-bottom: 1px solid var(--line-strong);
+    background: rgba(255,255,255,0.01);
   }
   .src-row {
+    position: relative;
     display: grid;
-    grid-template-columns: 1.6rem 1fr 4.5rem 4.5rem 4.5rem 2fr;
+    grid-template-columns: 2rem minmax(8rem, 1.25fr) 4.2rem 4.2rem 4.2rem minmax(10rem, 1fr);
     align-items: center;
-    column-gap: 0.5rem;
-    padding: 0.55rem 1rem;
-    border-bottom: 1px solid var(--border);
-    transition: background 0.15s;
-    font-size: 0.78rem;
+    column-gap: .8rem;
+    padding: .6rem 1rem .6rem .9rem;
+    font-size: .74rem;
+    transition: background .18s ease;
   }
-  .src-row:last-child { border-bottom: none; }
-  .src-row:hover {
-    background: rgba(0,255,65,0.03);
+  .src-row:not(.src-header) { border-top: 1px solid var(--line); }
+  .src-header + .src-row { border-top: 0; }
+  .src-row:not(.src-header)::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: .55rem;
+    bottom: .55rem;
+    width: 2px;
+    background: var(--amber);
+    opacity: .55;
+    transition: opacity .18s ease;
   }
-  .src-row-offline .src-cell-icon,
-  .src-row-offline .src-cell-name,
-  .src-row-offline .src-cell-num {
-    opacity: 0.35;
-  }
-  .src-row-offline:hover {
-    background: transparent;
-  }
+  .src-row:not(.src-header):not(.src-row-offline)::before { background: var(--green); opacity: .7; }
+  .src-row:hover { background: rgba(168,255,96,0.025); }
+  .src-row:hover::before { opacity: 1; }
   .src-header {
-    color: var(--fg-dim);
+    color: var(--dim);
     text-transform: uppercase;
-    font-size: 0.6rem;
-    letter-spacing: 0.12em;
-    border-bottom: 1px solid var(--border);
-    padding: 0.5rem 1rem;
+    font-size: .54rem;
+    letter-spacing: .13em;
+    padding-top: .5rem;
+    padding-bottom: .5rem;
+    border-bottom: 1px solid var(--line-strong);
   }
   .src-header:hover { background: transparent; }
+  .src-header::before { display: none; }
 
-  .src-cell { display: flex; align-items: center; }
-  .src-cell-icon  { font-size: 0.9rem; justify-content: center; }
-  .src-cell-name  { font-weight: 600; color: var(--fg-bright); padding-left: 0.4rem; }
-  .src-cell-num   { justify-content: flex-end; font-variant-numeric: tabular-nums; }
-  .src-cell-num.pw  { color: var(--green); }
-  .src-cell-num.sec { color: var(--purple); }
-  .src-cell-tail  { justify-content: center; gap: 0.25rem; overflow: hidden; white-space: nowrap; }
-
+  .src-cell { display: flex; align-items: center; min-width: 0; }
+  .src-cell-icon { justify-content: flex-start; }
+  .src-mark {
+    display: inline-grid;
+    place-items: center;
+    width: 1.55rem;
+    height: 1.55rem;
+    border: 1px solid var(--line-strong);
+    background: var(--panel-2);
+    color: var(--muted);
+    font-size: .5rem;
+    font-weight: 600;
+    letter-spacing: .04em;
+    line-height: 1;
+  }
+  .src-row:not(.src-row-offline) .src-mark { color: var(--green); border-color: rgba(168,255,96,.28); }
+  .src-cell-name {
+    display: flex;
+    align-items: baseline;
+    gap: .45rem;
+    color: var(--ink-bright);
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .src-cell-num {
+    justify-content: flex-end;
+    font-variant-numeric: tabular-nums;
+    font-size: .78rem;
+    color: var(--ink);
+  }
+  .src-cell-num.raw { color: var(--ink-bright); }
+  .src-cell-num.pw { color: var(--green); }
+  .src-cell-num.sec { color: var(--violet); }
+  .src-header .src-cell-num { color: var(--dim); }
+  .src-cell-tail {
+    justify-content: flex-end;
+    gap: .55rem;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .src-row-offline .src-mark,
+  .src-row-offline .src-cell-name,
+  .src-row-offline .src-cell-num { opacity: .55; }
+  .src-row-offline .src-cell-tail { opacity: .78; }
   .attempts {
-    color: var(--fg-dim);
+    color: var(--dim);
+    font-size: .55rem;
     font-weight: 400;
-    font-size: 0.65rem;
+    letter-spacing: .02em;
+    white-space: nowrap;
   }
-
-  .dot-online {
-    color: var(--green);
-    animation: pulse 2s ease-in-out infinite;
+  .dot-online, .dot-offline {
+    display: inline-flex;
+    align-items: center;
+    gap: .35rem;
+    font-size: .55rem;
+    text-transform: uppercase;
+    letter-spacing: .09em;
+    white-space: nowrap;
   }
-  .dot-offline {
-    color: var(--red);
+  .dot-online { color: var(--green); }
+  .dot-offline { color: var(--amber); }
+  .dot-online::before, .dot-offline::before {
+    content: "";
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: currentColor;
+    box-shadow: 0 0 5px currentColor;
   }
   .crawled-at {
-    min-width: 6rem;
+    min-width: 5.2rem;
     text-align: right;
-    font-size: 0.6rem;
-    font-weight: 400;
-    color: var(--fg-dim);
+    font-size: .6rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
   }
-  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
 
-  /* ===== TOP DETECTED ===== */
-  .top-section {
-    border: 1px solid var(--border);
-    background: var(--bg-panel);
-    margin-top: 1rem;
-    padding: 0.75rem 1rem;
+  /* ===== ANALYSIS ===== */
+  .analysis-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.18fr) minmax(0, .82fr);
+    margin-top: 1.9rem;
+    border-top: 1px solid var(--line-strong);
+    border-bottom: 1px solid var(--line-strong);
+    background: var(--panel);
   }
-  .top-header {
-    color: var(--fg-dim);
-    font-size: 0.6rem;
-    text-transform: uppercase;
-    letter-spacing: 0.12em;
-    margin-bottom: 0.5rem;
-    padding-bottom: 0.3rem;
-    border-bottom: 1px solid var(--border);
+  .top-section { padding: 1rem 1.1rem 1.1rem; min-width: 0; }
+  .panel-recent { border-left: 1px solid var(--line-strong); }
+  .panel-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: .75rem;
+    padding-bottom: .55rem;
+    border-bottom: 1px solid var(--line);
   }
-  .top-row {
+  .panel-title {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
-    padding: 0.25rem 0;
-    font-size: 0.7rem;
+    font-size: .68rem;
+    font-weight: 600;
+    letter-spacing: .01em;
+    color: var(--ink-bright);
   }
+  .panel-meta {
+    font-size: .52rem;
+    text-transform: uppercase;
+    letter-spacing: .1em;
+    color: var(--dim);
+  }
+  .panel-body { padding-top: .25rem; }
+  .empty {
+    padding: .9rem 0 .3rem;
+    color: var(--dim);
+    font-size: .62rem;
+    letter-spacing: .02em;
+  }
+
+  .top-row {
+    display: grid;
+    grid-template-columns: 1.7rem minmax(6rem, 1fr) minmax(3rem, 1.55fr) 3.1rem;
+    align-items: center;
+    gap: .55rem;
+    padding: .42rem 0;
+    font-size: .68rem;
+  }
+  .top-row + .top-row { border-top: 1px solid rgba(255,255,255,.035); }
+  .top-rank { color: var(--dim); font-size: .52rem; letter-spacing: .06em; }
   .top-label {
-    min-width: 10rem;
-    color: var(--fg);
-    font-weight: 400;
+    color: var(--ink);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .top-bar {
-    flex: 1;
-    height: 5px;
-    background: rgba(255,255,255,0.04);
+    display: block;
+    height: 3px;
+    background: rgba(255,255,255,.055);
+    overflow: hidden;
   }
   .top-fill {
     display: block;
     height: 100%;
     background: var(--green);
-    transition: width 0.8s ease;
+    transition: width .55s cubic-bezier(.2,.7,.2,1);
   }
   .top-count {
-    min-width: 3.5rem;
     text-align: right;
+    color: var(--muted);
+    font-size: .62rem;
     font-variant-numeric: tabular-nums;
-    color: var(--fg-dim);
   }
 
-  /* ===== RECENT DETECTIONS ===== */
   .recent-row {
+    display: grid;
+    grid-template-columns: 4rem 8.7rem minmax(0, 1fr);
+    align-items: center;
+    gap: .6rem;
+    padding: .4rem 0;
+    font-size: .68rem;
+  }
+  .recent-row + .recent-row { border-top: 1px solid rgba(255,255,255,.035); }
+  .recent-time { color: var(--muted); font-size: .58rem; font-variant-numeric: tabular-nums; }
+  .recent-source {
     display: flex;
     align-items: center;
-    gap: 0.75rem;
-    padding: 0.2rem 0;
-    font-size: 0.7rem;
-  }
-  .recent-time {
-    min-width: 4rem;
-    color: var(--fg-dim);
-    font-size: 0.6rem;
-  }
-  .recent-source {
-    min-width: 7rem;
-    color: var(--fg);
+    gap: .4rem;
+    color: var(--muted);
     white-space: nowrap;
-  }
-  .recent-label {
-    color: var(--fg-bright);
-    font-weight: 500;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
   }
+  .recent-source .src-mark { color: var(--green); border-color: rgba(168,255,96,.28); }
+  .recent-label {
+    color: var(--ink-bright);
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .src-mark-sm { width: 1.25rem; height: 1.25rem; font-size: .42rem; }
 
   /* ===== FOOTER ===== */
   .footer {
-    margin-top: 1.5rem;
-    text-align: center;
-    font-size: 0.55rem;
-    color: var(--border);
-    letter-spacing: 0.05em;
-  }
-  .footer::before {
-    content: "━".repeat(40);
-    display: block;
-    margin-bottom: 0.5rem;
-    opacity: 0.4;
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-top: 1rem;
+    padding-top: .7rem;
+    border-top: 1px solid var(--line);
+    font-size: .52rem;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    color: var(--dim);
   }
 
   /* ===== RESPONSIVE ===== */
-  @media (max-width: 680px) {
-    .stat-cards { gap: 0.4rem; }
-    .stat-card .num { font-size: 1.3rem; }
-    .src-row {
-      grid-template-columns: 1.4rem 1fr 3.2rem 3.2rem 3.2rem 2fr;
-      column-gap: 0.3rem;
-      font-size: 0.7rem;
-      padding: 0.45rem 0.7rem;
-    }
-    .src-header { font-size: 0.55rem; padding: 0.4rem 0.7rem; }
+  @media (max-width: 960px) {
+    .analysis-grid { grid-template-columns: 1fr; }
+    .panel-recent { border-left: 0; border-top: 1px solid var(--line-strong); }
   }
-  @media (max-width: 480px) {
-    .attempts { display: none; }
-    .app { width: 100%; }
-    body { padding: 0.75rem 0.4rem; }
-    .stat-cards { grid-template-columns: repeat(2, 1fr); gap: 0.25rem; }
-    .stat-card { padding: 0.5rem 0.4rem; }
-    .stat-card .num { font-size: 1rem; }
-    .stat-card .label { font-size: 0.5rem; letter-spacing: 0.08em; }
-    .src-table { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
+  @media (max-width: 720px) {
+    body { padding: 1rem .7rem 1.5rem; }
+    .masthead { flex-wrap: wrap; gap: 1rem; }
+    .masthead-status { width: 100%; justify-content: flex-end; gap: .6rem; }
+    .readout { grid-template-columns: 1fr 1fr; }
+    .readout-primary { grid-column: 1 / -1; padding-bottom: 1rem; }
+    .readout-primary .readout-value { font-size: 2.7rem; }
+    .readout-value { min-height: 2.6rem; }
+    .readout-item { border-left: 0; border-top: 1px solid var(--line); padding-top: .85rem; padding-left: 0; }
+    .readout-item + .readout-item { border-left: 1px solid var(--line); padding-left: 1.2rem; }
+    .src-header { display: none; }
+    .src-table { border-top: 1px solid var(--line-strong); }
     .src-row {
-      grid-template-columns: 0.8rem 1fr 2.2rem 2.2rem 2.2rem 2fr;
-      font-size: 0.55rem;
-      padding: 0.25rem 0.3rem;
-      column-gap: 0.15rem;
+      grid-template-columns: 2rem 1fr 1fr 1fr;
+      grid-template-areas:
+        "mark name name name"
+        "mark raw pw sec"
+        "mark tail tail tail";
+      row-gap: .3rem;
+      column-gap: .45rem;
+      padding: .75rem .75rem .7rem .8rem;
     }
-    .src-header { font-size: 0.5rem; padding: 0.3rem 0.5rem; }
-    .src-cell-icon { font-size: 0.7rem; }
-    .top-section { padding: 0.5rem 0.6rem; margin-top: 0.6rem; }
-    .top-row { display: grid; grid-template-columns: 1fr 3rem 2.5rem; gap: 0.3rem; }
-    .top-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-    .top-bar { flex: 0 0 3rem; width: 3rem; }
-    .top-count { min-width: 0; text-align: right; }
-    .recent-row { gap: 0.4rem; font-size: 0.6rem; }
-    .recent-time { min-width: 0; }
-    .recent-source { min-width: 0; }
-    .header .logo { width: 8rem; height: 2.5rem; }
-    .footer::before { content: "━".repeat(20); }
+    .src-row:not(.src-header)::before { top: .6rem; bottom: .6rem; }
+    .src-cell-icon { grid-area: mark; align-self: start; }
+    .src-cell-name { grid-area: name; }
+    .src-cell-num { justify-content: flex-start; font-size: .7rem; }
+    .src-cell-num.raw { grid-area: raw; }
+    .src-cell-num.pw { grid-area: pw; }
+    .src-cell-num.sec { grid-area: sec; }
+    .src-cell-num::before {
+      content: attr(data-label);
+      margin-right: .35rem;
+      color: var(--dim);
+      font-size: .48rem;
+      letter-spacing: .1em;
+      text-transform: uppercase;
+    }
+    .src-cell-tail { grid-area: tail; justify-content: flex-start; gap: .6rem; }
+    .crawled-at { min-width: 0; }
+    .top-row {
+      grid-template-columns: 1.5rem minmax(0,1fr) 2.5rem;
+      grid-template-areas:
+        "rank label count"
+        ". bar bar";
+      row-gap: .25rem;
+    }
+    .top-rank { grid-area: rank; }
+    .top-label { grid-area: label; }
+    .top-bar { grid-area: bar; }
+    .top-count { grid-area: count; }
+    .recent-row {
+      grid-template-columns: 3.6rem minmax(0,1fr);
+      grid-template-areas:
+        "time source"
+        "label label";
+      row-gap: .1rem;
+    }
+    .recent-time { grid-area: time; }
+    .recent-source { grid-area: source; }
+    .recent-label { grid-area: label; padding-left: 4.1rem; }
+  }
+
+  @media (max-width: 480px) {
+    .logo { width: 7.5rem; height: 2.4rem; }
+    .readout-value { font-size: 1.7rem; min-height: 2.2rem; }
+    .readout-primary .readout-value { font-size: 2.4rem; }
+    .readout-label, .panel-meta { font-size: .48rem; }
+    .top-section { padding: .8rem .75rem .9rem; }
+    .footer { flex-direction: column; gap: .3rem; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: .01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: .01ms !important;
+    }
   }
 </style>
 </head>
 <body>
 <div class="app">
-  <div class="header">
-    <div class="logo"></div>
-    <span class="status">updated every 60s</span>
-  </div>
+  <header class="masthead">
+    <div class="brand">
+      <div class="logo" role="img" aria-label="Scavenger"></div>
+      <div class="brand-meta">
+        <div class="eyebrow">OSINT / LEAK MONITOR</div>
+      </div>
+    </div>
+    <div class="masthead-status" aria-live="polite">
+      <span class="last-sync" id="last-sync">last sync</span>
+    </div>
+  </header>
 
-  <div class="stat-cards">
-    <div class="stat-card"><div class="num raw-num" id="total-raw">""" + fm(totals["raw"]) + """</div><div class="label">Raw Pastes</div></div>
-    <div class="stat-card"><div class="num pw-num" id="total-pw">""" + fm(totals["passwords"]) + """</div><div class="label">Passwords</div></div>
-    <div class="stat-card"><div class="num sec-num" id="total-sec">""" + fm(totals["sensitive"]) + """</div><div class="label">Secrets</div></div>
-  </div>
+  <section class="readout" aria-label="Totals">
+    <div class="readout-primary">
+      <div class="readout-label">Raw pastes</div>
+      <div class="readout-value raw-num" id="total-raw">""" + fm(totals["raw"]) + """</div>
+      <div class="readout-note">""" + str(len(SOURCES)) + """ sources</div>
+    </div>
+    <div class="readout-item">
+      <div class="readout-label">Passwords</div>
+      <div class="readout-value pw-num" id="total-pw">""" + fm(totals["passwords"]) + """</div>
+    </div>
+    <div class="readout-item">
+      <div class="readout-label">Secrets</div>
+      <div class="readout-value sec-num" id="total-sec">""" + fm(totals["sensitive"]) + """</div>
+    </div>
+  </section>
 
-  <div class="src-table">
+  <section class="inventory" aria-label="Sources">
+    <div class="src-table">
 """ + labels_row + sources_rows + """
+    </div>
+  </section>
+
+  <div class="analysis-grid">
+""" + top_html + recent_html + """
   </div>
 
-""" + top_html + recent_html + """
-  <div class="footer">localhost:""" + str(PORT) + """</div>
+  <footer class="footer">
+    <span>Scavenger / localhost:""" + str(PORT) + """</span>
+    <span>poll 60s</span>
+  </footer>
 </div>
 <script>
-var I={'pastebin':'📋','pastesio':'📄','github':'💻','dpaste':'📝','pastecode':'📌','gitlab':'🦊','ideone':'🧩','pastegg':'🥚'};
-var D={'pastebin':'Pastebin','pastesio':'Pastes.io','github':'GitHub','dpaste':'Dpaste','pastecode':'PasteCode','gitlab':'GitLab','ideone':'Ideone','pastegg':'paste.gg'};
-(function f(){fetch('/api/stats').then(function(r){return r.json()}).then(function(d){
 var c=function(x){return x.toLocaleString('en')};
+function setField(row,name,value){var el=row.querySelector('[data-field="'+name+'"]');if(el)el.textContent=value;}
+function applyTop(top){
+var tb=document.getElementById('top-body');
+if(!tb)return;
+if(!top||!top.length){tb.innerHTML='<div class="empty">No detections recorded yet.</div>';return;}
+var max=1;
+for(var i=0;i<top.length;i++){if(top[i].count>max)max=top[i].count;}
+var h='';
+for(var j=0;j<top.length;j++){
+var pct=top[j].count/max*100;
+var rank=(j+1<10?'0':'')+(j+1);
+h+='<div class="top-row"><span class="top-rank">'+rank+'</span><span class="top-label">'+top[j].label+'</span><span class="top-bar"><span class="top-fill" style="width: '+pct+'%;"></span></span><span class="top-count">'+c(top[j].count)+'</span></div>';
+}
+tb.innerHTML=h;
+}
+(function f(){
+var last=document.getElementById('last-sync');
+fetch('/api/stats').then(function(r){return r.json()}).then(function(d){
 document.getElementById('total-raw').textContent=c(d.totals.raw);
 document.getElementById('total-pw').textContent=c(d.totals.pw);
 document.getElementById('total-sec').textContent=c(d.totals.sec);
-function setField(row,name,value){var el=row.querySelector('[data-field="'+name+'"]');if(el)el.textContent=value;}
-function applyTop(top){
-var ts=document.getElementById('top-section');
-if(!ts)return;
-if(!top||!top.length){ts.innerHTML='';ts.style.display='none';return;}
-var max=1;
-for(var i=0;i<top.length;i++){if(top[i].count>max)max=top[i].count;}
-var h='<div class="top-header">top detected</div>';
-for(var j=0;j<top.length;j++){
-var pct=top[j].count/max*100;
-h+='<div class="top-row"><span class="top-label">'+top[j].label+'</span><span class="top-bar"><span class="top-fill" style="width: '+pct+'%;"></span></span><span class="top-count">'+c(top[j].count)+'</span></div>';
-}
-ts.innerHTML=h;ts.style.display='';
-}
-applyTop(d.top);
+var I={},D={};
 if(d.sources)for(var i=0;i<d.sources.length;i++){
-var s=d.sources[i],row=document.querySelector('[data-source="'+s.name+'"]');
+var s=d.sources[i];
+I[s.name]=s.icon;D[s.name]=s.display;
+var row=document.querySelector('[data-source="'+s.name+'"]');
 if(!row)continue;
 row.classList.toggle('src-row-offline',!s.online);
 setField(row,'raw',c(s.raw));
@@ -616,25 +836,31 @@ setField(row,'pw',c(s.pw));
 setField(row,'sec',c(s.sec));
 setField(row,'last',s.last);
 var dot=row.querySelector('[data-field="state"]');
-if(dot){dot.className=s.online?'dot-online':'dot-offline';dot.textContent=s.online?'● online':'● offline';}
+if(dot){dot.className=s.online?'dot-online':'dot-offline';dot.textContent=s.online?'online':'offline';}
 }
 var pio=document.querySelector('[data-source="pastesio"] [data-field="tries"]');
 if(pio){pio.textContent='['+c(d.pio)+' tries]';pio.style.display=d.pio?'':'none';}
-var rs=document.getElementById('recent-section');
-if(rs){
+applyTop(d.top);
+var rb=document.getElementById('recent-body');
+if(rb){
 var recent=d.recent||[];
 if(recent.length){
-var h='<div class="top-header">recent detections</div>';
+var h='';
 for(var j=0;j<recent.length;j++){
 var r=recent[j],a=Date.now()/1e3-r.ts;
 var t=a<60?'just now':a<3600?Math.floor(a/60)+'m ago':a<86400?Math.floor(a/3600)+'h ago':a<31536000?Math.floor(a/86400)+'d ago':Math.floor(a/31536000)+'y ago';
-h+='<div class="recent-row"><span class="recent-time">'+t+'</span><span class="recent-source">'+(I[r.source]||'')+' '+(D[r.source]||r.source)+'</span><span class="recent-label">'+r.label+'</span></div>';
+var mark=I[r.source]?'<span class="src-mark src-mark-sm">'+I[r.source]+'</span>':'';
+h+='<div class="recent-row"><span class="recent-time">'+t+'</span><span class="recent-source">'+mark+(D[r.source]||r.source)+'</span><span class="recent-label">'+r.label+'</span></div>';
 }
-rs.innerHTML=h;rs.style.display='';
-}else{rs.innerHTML='';rs.style.display='none';}
+rb.innerHTML=h;
+}else{
+rb.innerHTML='<div class="empty">No detections recorded yet.</div>';
 }
+}
+if(last)last.textContent='last sync '+new Date().toLocaleTimeString('en-GB',{hour12:false});
 }).catch(function(e){});
-setTimeout(f,60000)})();
+setTimeout(f,60000);
+})();
 </script>
 </body>
 </html>"""
@@ -663,7 +889,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif self.path == "/api/stats":
             self._serve_stats()
         elif self.path.startswith("/scavenger_logo."):
-            # Serve the logo from a fixed path — no user input involved
+            # Serve the logo from a fixed path - no user input involved
             logo = "scavenger_logo.png"
             if os.path.exists(logo):
                 with open(logo, "rb") as f:
@@ -690,15 +916,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         import json
         rows, totals, pio = collect_stats()
         sources = []
-        icon_map = {"pastebin": "📋", "pastesio": "📄", "github": "💻", "dpaste": "📝", "pastecode": "📌", "gitlab": "🦊", "ideone": "🧩", "pastegg": "🥚"}
-        display_map = {"pastebin": "Pastebin", "pastesio": "Pastes.io", "github": "GitHub", "dpaste": "Dpaste", "pastecode": "PasteCode", "gitlab": "GitLab", "ideone": "Ideone", "pastegg": "paste.gg"}
         for name, raw, pw, sec in rows:
             online = source_is_online(name)
             _, last_str = get_last_crawled(name)
             sources.append({
                 "name": name,
-                "display": display_map.get(name, name),
-                "icon": icon_map.get(name, ""),
+                "display": SOURCE_LABELS.get(name, name),
+                "icon": SOURCE_TAGS.get(name, ""),
                 "raw": raw, "pw": pw, "sec": sec,
                 "online": online,
                 "last": last_str,
@@ -724,7 +948,7 @@ class _SSLServer(socketserver.ThreadingTCPServer):
     """ThreadingTCPServer that wraps each client connection with SSL individually.
 
     Unlike wrapping the server socket with SSL, this ensures accept() never blocks
-    on a stuck TLS handshake — each connection gets its own 5-second timeout.
+    on a stuck TLS handshake - each connection gets its own 5-second timeout.
     """
     daemon_threads = True
     allow_reuse_address = True
