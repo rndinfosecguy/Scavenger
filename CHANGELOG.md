@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.8.0 — 2026-12-11
+
+### Added
+- **Per-source dashboard colors** — each source now gets a stable, distinct color derived from its name, applied to source tags, row status rails, and recent-detection tags. The curated palette probes for collisions so known sources stay visually distinct.
+
 ## 3.7.0 — 2026-12-10
 
 ### Changed

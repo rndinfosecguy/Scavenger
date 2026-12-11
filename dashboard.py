@@ -54,6 +54,44 @@ SOURCE_ORDER = {
     "pastegg": 7,
 }
 
+SOURCE_PALETTE = (
+    "#7fd6ff",  # sky
+    "#d8a8ff",  # orchid
+    "#72cfe0",  # cyan
+    "#e6b566",  # amber
+    "#ff9a9a",  # coral
+    "#f0c674",  # gold
+    "#c8e06a",  # chartreuse
+    "#b7a4ff",  # violet
+    "#a8ff60",  # green
+    "#9fb8ff",  # periwinkle
+    "#ffb38a",  # peach
+    "#6fe0b8",  # mint
+)
+
+
+def _source_hash(name):
+    value = 0
+    for char in name:
+        value = (value * 31 + ord(char)) & 0xFFFFFFFF
+    return value
+
+
+def _build_source_colors(sources):
+    """Assign distinct palette colors from a stable hash of each source name."""
+    colors = {}
+    used = set()
+    for source in sorted(sources):
+        index = _source_hash(source) % len(SOURCE_PALETTE)
+        while index in used and len(used) < len(SOURCE_PALETTE):
+            index = (index + 1) % len(SOURCE_PALETTE)
+        used.add(index)
+        colors[source] = SOURCE_PALETTE[index]
+    return colors
+
+
+SOURCE_COLORS = _build_source_colors(SOURCES)
+
 DATA_DIRS = {
     "raw": "data/raw_pastes",
     "passwords": "data/files_with_passwords",
@@ -254,7 +292,7 @@ def build_page():
             recent_html += (
                 '<div class="recent-row">'
                 + '<span class="recent-time">' + ts + '</span>'
-                + '<span class="recent-source"><span class="src-mark src-mark-sm">' + SOURCE_TAGS.get(source, "?") + '</span>' + SOURCE_LABELS.get(source, source) + '</span>'
+                + '<span class="recent-source"><span class="src-mark src-mark-sm" style="--source-color: ' + SOURCE_COLORS.get(source, "var(--muted)") + '">' + SOURCE_TAGS.get(source, "?") + '</span>' + SOURCE_LABELS.get(source, source) + '</span>'
                 + '<span class="recent-label">' + label + '</span>'
                 + '</div>\n'
             )
@@ -281,7 +319,7 @@ def build_page():
             tries = (' <span class="attempts" data-field="tries"' + tries_hidden
                      + ">[" + fm(pio) + " tries]</span>")
         sources_rows += (
-            "<div class=\"src-row" + row_class + "\" data-source=\"" + name + "\">"
+            "<div class=\"src-row" + row_class + "\" data-source=\"" + name + "\" style=\"--source-color: " + SOURCE_COLORS.get(name, "var(--muted)") + "\">"
             + "<span class=\"src-cell src-cell-icon\"><span class=\"src-mark\">" + SOURCE_TAGS[name] + "</span></span>"
             + "<span class=\"src-cell src-cell-name\">" + label + tries + "</span>"
             + "<span class=\"src-cell src-cell-num raw\" data-field=\"raw\" data-label=\"raw\">" + fm(raw) + "</span>"
@@ -452,12 +490,15 @@ def build_page():
     top: .55rem;
     bottom: .55rem;
     width: 2px;
-    background: var(--amber);
-    opacity: .55;
+    background: var(--source-color, var(--amber));
+    opacity: .5;
     transition: opacity .18s ease;
   }
-  .src-row:not(.src-header):not(.src-row-offline)::before { background: var(--green); opacity: .7; }
-  .src-row:hover { background: rgba(168,255,96,0.025); }
+  .src-row:not(.src-header):not(.src-row-offline)::before {
+    background: var(--source-color, var(--green));
+    opacity: .85;
+  }
+  .src-row:hover { background: rgba(255,255,255,0.025); }
   .src-row:hover::before { opacity: 1; }
   .src-header {
     color: var(--dim);
@@ -478,15 +519,14 @@ def build_page():
     place-items: center;
     width: 1.55rem;
     height: 1.55rem;
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--source-color, var(--line-strong));
     background: var(--panel-2);
-    color: var(--muted);
+    color: var(--source-color, var(--muted));
     font-size: .5rem;
     font-weight: 600;
     letter-spacing: .04em;
     line-height: 1;
   }
-  .src-row:not(.src-row-offline) .src-mark { color: var(--green); border-color: rgba(168,255,96,.28); }
   .src-cell-name {
     display: flex;
     align-items: baseline;
@@ -646,7 +686,6 @@ def build_page():
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .recent-source .src-mark { color: var(--green); border-color: rgba(168,255,96,.28); }
   .recent-label {
     color: var(--ink-bright);
     font-weight: 500;
@@ -824,10 +863,10 @@ fetch('/api/stats').then(function(r){return r.json()}).then(function(d){
 document.getElementById('total-raw').textContent=c(d.totals.raw);
 document.getElementById('total-pw').textContent=c(d.totals.pw);
 document.getElementById('total-sec').textContent=c(d.totals.sec);
-var I={},D={};
+var I={},D={},C={};
 if(d.sources)for(var i=0;i<d.sources.length;i++){
 var s=d.sources[i];
-I[s.name]=s.icon;D[s.name]=s.display;
+I[s.name]=s.icon;D[s.name]=s.display;C[s.name]=s.color;
 var row=document.querySelector('[data-source="'+s.name+'"]');
 if(!row)continue;
 row.classList.toggle('src-row-offline',!s.online);
@@ -849,7 +888,7 @@ var h='';
 for(var j=0;j<recent.length;j++){
 var r=recent[j],a=Date.now()/1e3-r.ts;
 var t=a<60?'just now':a<3600?Math.floor(a/60)+'m ago':a<86400?Math.floor(a/3600)+'h ago':a<31536000?Math.floor(a/86400)+'d ago':Math.floor(a/31536000)+'y ago';
-var mark=I[r.source]?'<span class="src-mark src-mark-sm">'+I[r.source]+'</span>':'';
+var mark=I[r.source]?'<span class="src-mark src-mark-sm" style="--source-color:'+(C[r.source]||'var(--muted)')+'">'+I[r.source]+'</span>':'';
 h+='<div class="recent-row"><span class="recent-time">'+t+'</span><span class="recent-source">'+mark+(D[r.source]||r.source)+'</span><span class="recent-label">'+r.label+'</span></div>';
 }
 rb.innerHTML=h;
@@ -923,6 +962,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "name": name,
                 "display": SOURCE_LABELS.get(name, name),
                 "icon": SOURCE_TAGS.get(name, ""),
+                "color": SOURCE_COLORS.get(name, ""),
                 "raw": raw, "pw": pw, "sec": sec,
                 "online": online,
                 "last": last_str,
