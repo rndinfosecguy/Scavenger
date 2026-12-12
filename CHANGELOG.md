@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.8.1 — 2026-12-12
+
+### Fixed
+- **README logo in light mode** — added an inverted light-mode logo (`scavenger_logo_light.png`) and a theme-aware `<picture>` selector. The dashboard continues to use the original `scavenger_logo.png`.
+
 ## 3.8.0 — 2026-12-11
 
 ### Added

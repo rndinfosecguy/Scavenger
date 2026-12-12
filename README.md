@@ -1,7 +1,11 @@
 # Scavenger - OSINT Bot
-![image](scavenger_logo.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="scavenger_logo.png">
+  <source media="(prefers-color-scheme: light)" srcset="scavenger_logo_light.png">
+  <img src="scavenger_logo.png" alt="Scavenger logo">
+</picture>
 
-**v3.8.0** — [CHANGELOG](CHANGELOG.md)
+**v3.8.1** — [CHANGELOG](CHANGELOG.md)
 
 Multi-source OSINT credential-leak crawler for paste sites.
 
