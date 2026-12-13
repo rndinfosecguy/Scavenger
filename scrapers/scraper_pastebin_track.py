@@ -7,7 +7,8 @@ import time
 from bs4 import BeautifulSoup, SoupStrainer
 import requests
 from classes.utility import (
-    PASTE_ID_RE, ScavUtility, DatabaseTracker, banner, divider, log, panel, sanitize_filename, short, setup_signals, mark_crawled,
+    PASTE_ID_RE, ScavUtility, DatabaseTracker, banner, divider, is_permanent_http_status,
+    log, panel, sanitize_filename, short, setup_signals, mark_crawled,
 )
 
 running = setup_signals()
@@ -63,7 +64,9 @@ while running[0]:
             log("INFO", "checking user '" + user + "'")
             user_response = session.get("https://pastebin.com/u/" + user, timeout=15)
             if user_response.status_code != 200:
-                log("WARN", "user '" + user + "' returned " + str(user_response.status_code) + " — skipping")
+                log("WARN", "user '" + user + "' returned " + str(user_response.status_code) + " - skipping")
+                if not is_permanent_http_status(user_response.status_code):
+                    time.sleep(10)
                 continue
             response = user_response.text
 
@@ -83,7 +86,12 @@ while running[0]:
                 try:
                     curPaste = session.get("https://pastebin.com/raw/" + paste_id, timeout=10)
                     if curPaste.status_code != 200:
-                        log("WARN", "pastebin " + paste_id + " returned " + str(curPaste.status_code) + " — skipping")
+                        if is_permanent_http_status(curPaste.status_code):
+                            log("WARN", "pastebin " + paste_id + " not found - skipping permanently")
+                            tracked.add(paste_id)
+                        else:
+                            log("WARN", "pastebin " + paste_id + " returned " + str(curPaste.status_code) + " - will retry")
+                            time.sleep(10)
                         continue
                     pastecontent = curPaste.content.decode('utf-8', errors='replace')
 

@@ -12,6 +12,11 @@ import time
 import zipfile
 
 try:
+    import fcntl
+except ImportError:
+    fcntl = None
+
+try:
     from colorama import Fore, Style
 except ImportError:
     class _Fore:
@@ -39,6 +44,15 @@ ARCHIVE_THRESHOLD = 48000
 _archive_settings_cache = (None, DEFAULT_ARCHIVE_ENABLED)
 
 
+class TransientFetchError(Exception):
+    """Raised when a paste fetch failed in a way that should be retried later."""
+
+
+def is_permanent_http_status(status_code):
+    """Return True for HTTP responses that will never succeed on retry."""
+    return status_code in (404, 410)
+
+
 def log(level, message):
     """Print a single colorized, icon-tagged log line."""
     color, icon = LOG_LEVELS[level]
@@ -50,14 +64,15 @@ def load_archive_enabled():
     """Return whether archiving is enabled in configs/archive.json."""
     global _archive_settings_cache
     try:
-        mtime = os.path.getmtime(ARCHIVE_CONFIG)
+        stat = os.stat(ARCHIVE_CONFIG)
+        signature = (stat.st_mtime_ns, stat.st_size)
     except FileNotFoundError:
         return DEFAULT_ARCHIVE_ENABLED
     except OSError as e:
         log("WARN", "cannot read configs/archive.json (" + str(e) + ") - using default")
         return DEFAULT_ARCHIVE_ENABLED
 
-    if _archive_settings_cache[0] == mtime:
+    if _archive_settings_cache[0] == signature:
         return _archive_settings_cache[1]
 
     try:
@@ -72,7 +87,7 @@ def load_archive_enabled():
         log("WARN", "invalid configs/archive.json (" + str(e) + ") - using default")
         enabled = DEFAULT_ARCHIVE_ENABLED
 
-    _archive_settings_cache = (mtime, enabled)
+    _archive_settings_cache = (signature, enabled)
     return enabled
 
 
@@ -229,33 +244,55 @@ class ScavUtility:
     def archivepastes(self, directory):
         if not load_archive_enabled():
             return False
-        try:
-            names = [name for name in os.listdir(directory)
-                     if os.path.isfile(os.path.join(directory, name))]
-        except FileNotFoundError:
-            return False
 
-        pastecount = len(names)
-        if pastecount > ARCHIVE_THRESHOLD:
-            source = os.path.basename(os.path.normpath(directory))
-            stamp = str(time.time())
-            archivepath = source + "_" + stamp + "_n" + str(pastecount) + ".zip"
-            suffix = 1
-            while os.path.exists(archivepath):
-                archivepath = (source + "_" + stamp + "_n" + str(pastecount)
-                               + "_" + str(suffix) + ".zip")
-                suffix += 1
-            with zipfile.ZipFile(archivepath, "w", zipfile.ZIP_DEFLATED) as archive:
+        source = os.path.basename(os.path.normpath(directory))
+        os.makedirs("archive", exist_ok=True)
+        lockpath = os.path.join("archive", ".archive-" + source + ".lock")
+
+        with open(lockpath, "a+") as lock:
+            if fcntl is not None:
+                try:
+                    fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    log("INFO", "archive already running for " + source + " - skipping")
+                    return False
+
+            try:
+                try:
+                    names = [name for name in os.listdir(directory)
+                             if os.path.isfile(os.path.join(directory, name))]
+                except FileNotFoundError:
+                    return False
+
+                pastecount = len(names)
+                if pastecount <= ARCHIVE_THRESHOLD:
+                    return False
+
+                stamp = str(time.time())
+                archivepath = source + "_" + stamp + "_n" + str(pastecount) + ".zip"
+                suffix = 1
+                while os.path.exists(archivepath):
+                    archivepath = (source + "_" + stamp + "_n" + str(pastecount)
+                                   + "_" + str(suffix) + ".zip")
+                    suffix += 1
+                with zipfile.ZipFile(archivepath, "w", zipfile.ZIP_DEFLATED) as archive:
+                    for name in names:
+                        filepath = os.path.join(directory, name)
+                        try:
+                            archive.write(filepath, filepath)
+                        except FileNotFoundError:
+                            continue
+                shutil.move(archivepath, "archive/")
                 for name in names:
-                    filepath = os.path.join(directory, name)
-                    archive.write(filepath, filepath)
-            os.makedirs("archive", exist_ok=True)
-            shutil.move(archivepath, "archive/")
-            for name in names:
-                os.remove(os.path.join(directory, name))
-            log("OK", "archived " + str(pastecount) + " raw paste(s) from " + source)
-            return True
-        return False
+                    try:
+                        os.remove(os.path.join(directory, name))
+                    except FileNotFoundError:
+                        pass
+                log("OK", "archived " + str(pastecount) + " raw paste(s) from " + source)
+                return True
+            finally:
+                if fcntl is not None:
+                    fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
 class DatabaseTracker:
@@ -458,9 +495,15 @@ def run_scraper(
 
                 log("INFO", "crawling " + source_name + " " + pid)
                 try:
-                    content = fetch_raw(pid, session)
+                    try:
+                        content = fetch_raw(pid, session)
+                    except TransientFetchError as e:
+                        log("WARN", source_name + " " + pid + " transient failure: " + str(e) + " - will retry")
+                        time.sleep(10)
+                        continue
+
                     if content is None:
-                        log("WARN", source_name + " " + pid + " returned no content — skipping")
+                        log("WARN", source_name + " " + pid + " not found - skipping permanently")
                         tracked.add(pid)
                         continue
 

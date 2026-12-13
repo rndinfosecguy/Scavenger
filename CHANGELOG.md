@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.8.2 — 2026-12-13
+
+### Fixed
+- **Transient fetch handling** — non-permanent HTTP failures are no longer marked as crawled; 404/410 remain permanent skips while 429/5xx failures are retried.
+- **GitHub discover reliability** — non-200 discover responses now back off instead of being treated as empty successful passes.
+- **paste.gg retries** — transient detail and file failures are retried instead of permanently skipping the paste.
+- **Pastebin track** — distinguishes permanently missing pastes from transient failures.
+- **Archive concurrency** — per-source file locking prevents simultaneous archive operations, with tolerant file deletion.
+- **Control script robustness** — tmux commands now have timeouts and shell-quoted paths.
+- **Archive config reload** — uses `st_mtime_ns` plus file size for reliable change detection.
+
 ## 3.8.1 — 2026-12-12
 
 ### Fixed

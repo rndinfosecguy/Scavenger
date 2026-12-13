@@ -12,7 +12,8 @@ import requests
 from bs4 import BeautifulSoup, SoupStrainer
 
 from classes.utility import (
-    DatabaseTracker, ScavUtility, banner, divider, log, sanitize_filename, short, setup_signals, mark_crawled,
+    DatabaseTracker, ScavUtility, banner, divider, is_permanent_http_status, log,
+    sanitize_filename, short, setup_signals, mark_crawled,
 )
 
 running = setup_signals()
@@ -38,6 +39,14 @@ while running[0]:
 
     try:
         response = session.get("https://gist.github.com/discover", timeout=15)
+        if response.status_code != 200:
+            log("WARN", "discover page returned " + str(response.status_code) + " - retrying later")
+            del response
+            del session
+            gc.collect()
+            time.sleep(backoff)
+            backoff = min(backoff * 2, 1800)
+            continue
         soup = BeautifulSoup(response.text, 'html.parser', parse_only=SoupStrainer('a'))
         del response
         time.sleep(random.randint(5, 10))
@@ -65,8 +74,12 @@ while running[0]:
                 raw = session.get("https://gist.github.com/" + user + "/" + gist_id + "/raw",
                                   timeout=10)
                 if raw.status_code != 200:
-                    log("WARN", "gist " + gist_id + " returned " + str(raw.status_code) + " — skipping")
-                    tracked.add(gist_id)
+                    if is_permanent_http_status(raw.status_code):
+                        log("WARN", "gist " + gist_id + " not found - skipping permanently")
+                        tracked.add(gist_id)
+                    else:
+                        log("WARN", "gist " + gist_id + " returned " + str(raw.status_code) + " - will retry")
+                        time.sleep(10)
                     del raw
                     continue
 

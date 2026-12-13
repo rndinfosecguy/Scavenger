@@ -1,5 +1,6 @@
 import argparse
 import os
+import shlex
 import ssl
 import subprocess
 import sys
@@ -110,8 +111,11 @@ def _session_state(session_name):
     """Return True/False for running/stopped, or None if tmux is unavailable."""
     try:
         result = subprocess.run(["tmux", "has-session", "-t", session_name],
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                timeout=5)
     except FileNotFoundError:
+        return None
+    except subprocess.TimeoutExpired:
         return None
     return result.returncode == 0
 
@@ -138,12 +142,16 @@ def _start_tmux(session_name, script_file, module_name):
         log("ERROR", "tmux not installed - cannot launch " + module_name)
         return False
     repo_root = os.path.dirname(os.path.abspath(__file__))
+    command = ("cd " + shlex.quote(repo_root) + " && python3 "
+               + shlex.quote(script_file))
     try:
-        result = subprocess.run(["tmux", "new", "-d", "-s", session_name,
-                                 "cd " + repo_root + " && python3 " + script_file],
-                                capture_output=True, text=True)
+        result = subprocess.run(["tmux", "new", "-d", "-s", session_name, command],
+                                capture_output=True, text=True, timeout=10)
     except FileNotFoundError:
         log("ERROR", "tmux not installed - cannot launch " + module_name)
+        return False
+    except subprocess.TimeoutExpired:
+        log("ERROR", "tmux timed out while launching " + module_name)
         return False
     if result.returncode != 0:
         log("ERROR", "failed to launch " + module_name + ": " + result.stderr.strip())
@@ -163,9 +171,12 @@ def _stop_tmux(session_name, module_name):
         return True
     try:
         result = subprocess.run(["tmux", "kill-session", "-t", session_name],
-                                capture_output=True, text=True)
+                                capture_output=True, text=True, timeout=5)
     except FileNotFoundError:
         log("ERROR", "tmux not installed - cannot stop " + module_name)
+        return False
+    except subprocess.TimeoutExpired:
+        log("ERROR", "tmux timed out while stopping " + module_name)
         return False
     if result.returncode != 0:
         log("ERROR", "failed to stop " + module_name + ": " + result.stderr.strip())

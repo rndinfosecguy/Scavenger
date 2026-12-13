@@ -7,7 +7,8 @@ import time
 
 import requests
 from classes.utility import (
-    ScavUtility, DatabaseTracker, banner, divider, log, sanitize_filename, short, save_paste, setup_signals, mark_crawled,
+    ScavUtility, DatabaseTracker, banner, divider, is_permanent_http_status, log,
+    sanitize_filename, short, save_paste, setup_signals, mark_crawled,
 )
 
 running = setup_signals()
@@ -74,13 +75,18 @@ while running[0]:
                 # Fetch paste detail to get file IDs
                 detail = session.get("https://api.paste.gg/v1/pastes/" + paste_id, timeout=10)
                 if detail.status_code != 200:
-                    log("WARN", "pastegg " + paste_id + " detail returned " + str(detail.status_code) + " — skipping")
-                    tracked.add(paste_id)
+                    if is_permanent_http_status(detail.status_code):
+                        log("WARN", "pastegg " + paste_id + " not found - skipping permanently")
+                        tracked.add(paste_id)
+                    else:
+                        log("WARN", "pastegg " + paste_id + " detail returned " + str(detail.status_code) + " - will retry")
+                        time.sleep(10)
                     continue
 
                 detail_data = detail.json()
                 if detail_data.get("status") != "success" or "result" not in detail_data:
-                    tracked.add(paste_id)
+                    log("WARN", "pastegg " + paste_id + " returned an unexpected API response - will retry")
+                    time.sleep(10)
                     continue
 
                 files = detail_data["result"].get("files", [])
@@ -90,6 +96,7 @@ while running[0]:
 
                 # Fetch raw content for each file and combine
                 content_parts = []
+                transient_failure = False
                 for file_entry in files:
                     file_id = file_entry.get("id")
                     if not file_id:
@@ -98,10 +105,17 @@ while running[0]:
                     raw = session.get(raw_url, timeout=10)
                     if raw.status_code == 200:
                         content_parts.append(raw.text)
+                    elif not is_permanent_http_status(raw.status_code):
+                        transient_failure = True
                     time.sleep(random.randint(1, 3))
 
+                if transient_failure:
+                    log("WARN", "pastegg " + paste_id + " - one or more files failed transiently, will retry")
+                    time.sleep(10)
+                    continue
+
                 if not content_parts:
-                    log("WARN", "pastegg " + paste_id + " — no file content retrieved")
+                    log("WARN", "pastegg " + paste_id + " - no file content retrieved, skipping permanently")
                     tracked.add(paste_id)
                     continue
 
