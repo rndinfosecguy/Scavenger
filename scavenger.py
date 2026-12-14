@@ -1,5 +1,6 @@
 import argparse
 import os
+import re
 import shlex
 import ssl
 import subprocess
@@ -294,18 +295,33 @@ def _edit_file(filepath, label):
 
 def _validate_search_terms():
     """Check searchterms.txt for entries that may cause noise."""
-    from classes.utility import log, PRECISE_PATTERNS
+    from classes.utility import REGEX_PREFIX, compile_search_regex, log, PRECISE_PATTERNS
     warnings = []
     try:
         for line in open("configs/searchterms.txt"):
             line = line.strip()
             if not line:
                 continue
+            if line.startswith(REGEX_PREFIX):
+                expression = line[len(REGEX_PREFIX):]
+                if not expression:
+                    warnings.append("  're:' - empty regex")
+                    continue
+                try:
+                    pattern = compile_search_regex(expression)
+                except re.error as e:
+                    warnings.append(f"  '{line}' - invalid regex: {e}")
+                    continue
+                if pattern.search(""):
+                    warnings.append(f"  '{line}' - matches the empty string, likely too broad")
+                if len(expression) <= 3:
+                    warnings.append(f"  '{line}' - very short regex, likely false positives")
+                continue
             if len(line) <= 3:
-                warnings.append(f"  '{line}' — too short, likely false positives")
+                warnings.append(f"  '{line}' - too short, likely false positives")
             for name, _ in PRECISE_PATTERNS:
                 if line.lower() in name.lower():
-                    warnings.append(f"  '{line}' — overlaps with precise pattern '{name}'")
+                    warnings.append(f"  '{line}' - overlaps with precise pattern '{name}'")
     except FileNotFoundError:
         return
     if warnings:

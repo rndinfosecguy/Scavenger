@@ -5,7 +5,7 @@
   <img src="scavenger_logo.png" alt="Scavenger logo">
 </picture>
 
-**v3.8.2** — [CHANGELOG](CHANGELOG.md)
+**v3.9.0** — [CHANGELOG](CHANGELOG.md)
 
 Multi-source OSINT credential-leak crawler for paste sites.
 
@@ -105,7 +105,7 @@ HTTPS at `https://127.0.0.1:8080`, auto-refreshes every 60s.
 
 ## Config
 
-- `configs/searchterms.txt` — one substring per line. Email:password detection is always on.
+- `configs/searchterms.txt` — one substring per line; prefix a line with `re:` for a Python regex. Email:password detection is always on.
 - `configs/users.txt` — target usernames for pastebin (one per line).
 - `configs/pastesio.json` — pastes.io API key (optional) and tier (`"free"` or `"pro"`).
 - `configs/archive.json` — raw-paste archiving toggle: `enabled` (boolean).

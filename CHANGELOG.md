@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.9.0 — 2026-12-14
+
+### Added
+- **Regex search terms** — `configs/searchterms.txt` now supports `re:<pattern>` entries with cached compilation, invalid/broad pattern filtering, and `-e` validation.
+- **Expanded secret detection** — added JWT, Stripe live keys, SendGrid, OpenAI/Anthropic keys, Discord/Slack webhooks, GitLab/npm tokens, and database URLs with credentials.
+
+### Fixed
+- **Email:password parsing** — lines now split at the first colon after a valid email, so passwords containing `:` are detected while URL-like values are rejected.
+
 ## 3.8.2 — 2026-12-13
 
 ### Fixed

@@ -10,6 +10,7 @@ import signal
 import sqlite3
 import time
 import zipfile
+from functools import lru_cache
 
 try:
     import fcntl
@@ -42,6 +43,7 @@ ARCHIVE_CONFIG = "configs/archive.json"
 DEFAULT_ARCHIVE_ENABLED = True
 ARCHIVE_THRESHOLD = 48000
 _archive_settings_cache = (None, DEFAULT_ARCHIVE_ENABLED)
+REGEX_PREFIX = "re:"
 
 
 class TransientFetchError(Exception):
@@ -140,6 +142,18 @@ PRECISE_PATTERNS = [
     ("Slack token", re.compile(r'\b(xox[baprs]-[0-9]{10,12}-[0-9A-Za-z-]{10,}-[0-9A-Za-z-]{20,32})\b')),
     ("private key header", re.compile(r'-----BEGIN (?:RSA |EC |OPENSSH |ENCRYPTED |DSA )?PRIVATE KEY-----')),
     ("Google API key", re.compile(r'\b(AIza[0-9A-Za-z_-]{35})\b')),
+    ("JWT", re.compile(r'\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b')),
+    ("Stripe live key", re.compile(r'\b(?:sk|rk)_live_[0-9A-Za-z]{20,}\b')),
+    ("SendGrid key", re.compile(r'\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b')),
+    ("OpenAI key", re.compile(r'\bsk-(?!ant-)(?:proj-)?[A-Za-z0-9_-]{20,}\b')),
+    ("Anthropic key", re.compile(r'\bsk-ant-[A-Za-z0-9_-]{20,}\b')),
+    ("Discord webhook", re.compile(r'https://discord(?:app)?\.com/api/webhooks/\d+/[A-Za-z0-9_-]+')),
+    ("Slack webhook", re.compile(r'https://hooks\.slack\.com/services/T[A-Z0-9]+/B[A-Z0-9]+/[A-Za-z0-9]+')),
+    ("GitLab token", re.compile(r'\bglpat-[A-Za-z0-9_-]{20,}\b')),
+    ("npm token", re.compile(r'\bnpm_[A-Za-z0-9]{36}\b')),
+    ("database URL", re.compile(
+        r'\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis)://'
+        r'[^:\s/@]+:[^@\s]+@[^/\s]+', re.IGNORECASE)),
     ("SQL insert sensitive table", re.compile(
         r'\binsert\s+into\s+'
         r'(users?|passwords?|credentials?|accounts?|admins?|'
@@ -172,6 +186,12 @@ def sanitize_filename(value, limit=24):
     return cleaned or "match"
 
 
+@lru_cache(maxsize=512)
+def compile_search_regex(expression):
+    """Compile and cache a regex search term."""
+    return re.compile(expression)
+
+
 class ScavUtility:
     EMAIL_REGEX = re.compile(
         r'^(?=.{1,64}@)[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*@[^-][A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*(\.[A-Za-z]{2,})$'
@@ -191,8 +211,22 @@ class ScavUtility:
 
         for tmpline in tmpcontent:
             tmpline = tmpline.strip()
-            if tmpline:
-                searchterms.add(tmpline)
+            if not tmpline:
+                continue
+            if tmpline.startswith(REGEX_PREFIX):
+                expression = tmpline[len(REGEX_PREFIX):]
+                if not expression:
+                    log("WARN", "ignoring empty regex search term")
+                    continue
+                try:
+                    pattern = compile_search_regex(expression)
+                except re.error as e:
+                    log("WARN", "invalid regex search term " + tmpline + " (" + str(e) + ") - skipping")
+                    continue
+                if pattern.search(""):
+                    log("WARN", "regex search term matches empty string - skipping: " + tmpline)
+                    continue
+            searchterms.add(tmpline)
         return searchterms
 
     def analyze_content(self, content, search_terms):
@@ -200,8 +234,8 @@ class ScavUtility:
 
         content: iterable of lines (a str split on newlines works too).
         Returns a list of (category, value, bucket) tuples where bucket is
-        "passwords" or "sensitive". Categories cover email:password pairs
-        and substring search terms.
+        "passwords" or "sensitive". Categories cover email:password pairs,
+        precise patterns, and substring or re: regex search terms.
         """
         matches = []
         seen = set()
@@ -217,17 +251,17 @@ class ScavUtility:
             if not line:
                 continue
 
-            email_hit = False
             if "@" in line and ":" in line:
-                parts = line.split(":")
-                if len(parts) == 2:
-                    left = parts[0].strip()
-                    right = parts[1].strip()
-                    if left and "@" in left and self.check(left) == 1:
-                        password = right.split(" ")[0].split("|")[0]
-                        if 4 <= len(password) <= 40 and not password.startswith(("/", "~")):
-                            email_hit = True
-                            add("email:password", left + ":" + password, "passwords")
+                left, sep, right = line.partition(":")
+                left = left.strip()
+                right = right.strip()
+                if sep and left and "@" in left and self.check(left) == 1:
+                    password = right.split(" ", 1)[0].split("|", 1)[0]
+                    lower_password = password.lower()
+                    if (4 <= len(password) <= 40
+                            and not password.startswith(("/", "~"))
+                            and not lower_password.startswith(("http://", "https://"))):
+                        add("email:password", left + ":" + password, "passwords")
 
             for name, pattern in PRECISE_PATTERNS:
                 m = pattern.search(line)
@@ -236,7 +270,15 @@ class ScavUtility:
                     add(name, value, "sensitive")
 
             for search_item in search_terms:
-                if search_item in line:
+                if search_item.startswith(REGEX_PREFIX):
+                    expression = search_item[len(REGEX_PREFIX):]
+                    try:
+                        pattern = compile_search_regex(expression)
+                    except re.error:
+                        continue
+                    if pattern.search(line):
+                        add("keyword", search_item, "sensitive")
+                elif search_item in line:
                     add("keyword", search_item, "sensitive")
 
         return matches
