@@ -816,7 +816,7 @@ def build_page():
       <div class="readout-note">""" + str(len(SOURCES)) + """ sources</div>
     </div>
     <div class="readout-item">
-      <div class="readout-label">Passwords</div>
+      <div class="readout-label">Email:password</div>
       <div class="readout-value pw-num" id="total-pw">""" + fm(totals["passwords"]) + """</div>
     </div>
     <div class="readout-item">

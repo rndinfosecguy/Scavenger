@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.9.1 — 2026-12-15
+
+### Changed
+- **Dashboard readout label** — renamed "Passwords" to "Email:password" to accurately describe the detected credential-pair count.
+
 ## 3.9.0 — 2026-12-14
 
 ### Added
