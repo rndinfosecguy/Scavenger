@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 
-from classes.utility import ARCHIVE_THRESHOLD
+from classes.utility import ARCHIVE_THRESHOLD, DETECTION_DB, DetectionStore, ensure_detection_backfill
 
 PORT = 8080
 HOST = "127.0.0.1"
@@ -100,6 +100,8 @@ DATA_DIRS = {
 
 _scan_cache = {}
 _scan_lock = threading.Lock()
+_backfill_checked = False
+_backfill_check_lock = threading.Lock()
 
 
 def _cached(key, builder):
@@ -210,17 +212,60 @@ def _detection_snapshot():
     return _cached("detections", _scan_detections)
 
 
+def _ensure_detection_index():
+    global _backfill_checked
+    if _backfill_checked:
+        return True
+    with _backfill_check_lock:
+        if _backfill_checked:
+            return True
+        if ensure_detection_backfill():
+            _backfill_checked = True
+            return True
+        return False
+
+
+def _query_detection_db(kind, limit):
+    try:
+        if not _ensure_detection_index():
+            return None
+        if not os.path.exists(DETECTION_DB):
+            return None
+        store = DetectionStore(DETECTION_DB)
+        try:
+            if not store.has_rows():
+                return None
+            if kind == "top":
+                return store.top_types(limit)
+            return store.recent(limit)
+        finally:
+            store.close()
+    except Exception:
+        return None
+
+
 def collect_top_types(limit=10):
-    """Count detection labels from the cached snapshot."""
+    """Count primary detection labels from SQLite, falling back to files."""
+    db_rows = _query_detection_db("top", limit)
+    if db_rows is not None:
+        return db_rows
     from collections import Counter
     counts = Counter(label for _, _, label, _ in _detection_snapshot())
     return counts.most_common(limit)
 
 
 def collect_recent(limit=10):
-    """Return the most recent detection entries from the cached snapshot."""
+    """Return recent primary detections from SQLite, falling back to files.
+
+    Tuple shape: (mtime, source, label, filename, severity, confidence).
+    """
+    db_rows = _query_detection_db("recent", limit)
+    if db_rows is not None:
+        return [(ts, source, label, "", severity, confidence)
+                for ts, source, label, severity, confidence in db_rows]
     entries = sorted(_detection_snapshot(), key=lambda x: x[0], reverse=True)
-    return entries[:limit]
+    return [(mtime, source, label, filename, None, None)
+            for mtime, source, label, filename in entries[:limit]]
 
 
 def _collect_stats():
@@ -277,7 +322,7 @@ def build_page():
                    '<span class="panel-meta">latest first</span></div>'
                    '<div class="panel-body" id="recent-body">')
     if recent:
-        for mtime, source, label, _ in recent:
+        for mtime, source, label, _, severity, confidence in recent:
             age = time.time() - mtime
             if age < 60:
                 ts = "just now"
@@ -289,10 +334,16 @@ def build_page():
                 ts = str(int(age // 86400)) + "d ago"
             else:
                 ts = str(int(age // YEAR_SECONDS)) + "y ago"
+            if severity:
+                severity_html = ('<span class="recent-severity sev-' + str(severity).lower()
+                                 + '">' + str(severity).upper() + ' ' + str(confidence) + '</span>')
+            else:
+                severity_html = '<span class="recent-severity"></span>'
             recent_html += (
                 '<div class="recent-row">'
                 + '<span class="recent-time">' + ts + '</span>'
                 + '<span class="recent-source"><span class="src-mark src-mark-sm" style="--source-color: ' + SOURCE_COLORS.get(source, "var(--muted)") + '">' + SOURCE_TAGS.get(source, "?") + '</span>' + SOURCE_LABELS.get(source, source) + '</span>'
+                + severity_html
                 + '<span class="recent-label">' + label + '</span>'
                 + '</div>\n'
             )
@@ -669,7 +720,7 @@ def build_page():
 
   .recent-row {
     display: grid;
-    grid-template-columns: 4rem 8.7rem minmax(0, 1fr);
+    grid-template-columns: 4rem 6.5rem 4.4rem minmax(0, 1fr);
     align-items: center;
     gap: .6rem;
     padding: .4rem 0;
@@ -677,6 +728,17 @@ def build_page():
   }
   .recent-row + .recent-row { border-top: 1px solid rgba(255,255,255,.035); }
   .recent-time { color: var(--muted); font-size: .58rem; font-variant-numeric: tabular-nums; }
+  .recent-severity {
+    font-size: .5rem;
+    font-weight: 600;
+    letter-spacing: .07em;
+    white-space: nowrap;
+    color: var(--dim);
+    font-variant-numeric: tabular-nums;
+  }
+  .recent-severity.sev-high { color: var(--red); }
+  .recent-severity.sev-medium { color: var(--amber); }
+  .recent-severity.sev-low { color: var(--muted); }
   .recent-source {
     display: flex;
     align-items: center;
@@ -766,13 +828,14 @@ def build_page():
     .top-bar { grid-area: bar; }
     .top-count { grid-area: count; }
     .recent-row {
-      grid-template-columns: 3.6rem minmax(0,1fr);
+      grid-template-columns: 3.6rem minmax(0,1fr) auto;
       grid-template-areas:
-        "time source"
-        "label label";
+        "time source severity"
+        "label label label";
       row-gap: .1rem;
     }
     .recent-time { grid-area: time; }
+    .recent-severity { grid-area: severity; justify-self: end; }
     .recent-source { grid-area: source; }
     .recent-label { grid-area: label; padding-left: 4.1rem; }
   }
@@ -889,7 +952,9 @@ for(var j=0;j<recent.length;j++){
 var r=recent[j],a=Date.now()/1e3-r.ts;
 var t=a<60?'just now':a<3600?Math.floor(a/60)+'m ago':a<86400?Math.floor(a/3600)+'h ago':a<31536000?Math.floor(a/86400)+'d ago':Math.floor(a/31536000)+'y ago';
 var mark=I[r.source]?'<span class="src-mark src-mark-sm" style="--source-color:'+(C[r.source]||'var(--muted)')+'">'+I[r.source]+'</span>':'';
-h+='<div class="recent-row"><span class="recent-time">'+t+'</span><span class="recent-source">'+mark+(D[r.source]||r.source)+'</span><span class="recent-label">'+r.label+'</span></div>';
+var sev='<span class="recent-severity"></span>';
+if(r.severity){sev='<span class="recent-severity sev-'+String(r.severity).toLowerCase()+'">'+String(r.severity).toUpperCase()+' '+r.confidence+'</span>';}
+h+='<div class="recent-row"><span class="recent-time">'+t+'</span><span class="recent-source">'+mark+(D[r.source]||r.source)+'</span>'+sev+'<span class="recent-label">'+r.label+'</span></div>';
 }
 rb.innerHTML=h;
 }else{
@@ -968,7 +1033,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "last": last_str,
             })
         top_types = [{"label": lab, "count": cnt} for lab, cnt in collect_top_types(10)]
-        recent = [{"ts": mtime, "source": s, "label": l} for mtime, s, l, _ in collect_recent(10)]
+        recent = [
+            {"ts": mtime, "source": s, "label": l,
+             "severity": sev, "confidence": conf}
+            for mtime, s, l, _, sev, conf in collect_recent(10)
+        ]
         data = json.dumps({
             "totals": {"raw": totals["raw"], "pw": totals["passwords"], "sec": totals["sensitive"]},
             "sources": sources,

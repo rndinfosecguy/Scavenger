@@ -10,6 +10,7 @@ import signal
 import sqlite3
 import time
 import zipfile
+from dataclasses import dataclass, replace
 from functools import lru_cache
 
 try:
@@ -44,6 +45,76 @@ DEFAULT_ARCHIVE_ENABLED = True
 ARCHIVE_THRESHOLD = 48000
 _archive_settings_cache = (None, DEFAULT_ARCHIVE_ENABLED)
 REGEX_PREFIX = "re:"
+
+DETECTION_DB = "logs/detections.db"
+DETECTION_BACKFILL_LOCK = "logs/.detections-backfill.lock"
+DETECTION_SOURCES = ["pastebin", "pastesio", "github", "dpaste", "pastecode", "gitlab", "ideone", "pastegg"]
+SEVERITY_RANK = {"high": 3, "medium": 2, "low": 1}
+DETECTION_PROFILES = {
+    "private key header": ("high", 98),
+    "AWS access key": ("high", 96),
+    "GitHub token": ("high", 97),
+    "Slack token": ("high", 95),
+    "Google API key": ("high", 92),
+    "JWT": ("high", 92),
+    "Stripe live key": ("high", 96),
+    "SendGrid key": ("high", 95),
+    "OpenAI key": ("high", 94),
+    "Anthropic key": ("high", 94),
+    "Discord webhook": ("high", 92),
+    "Slack webhook": ("high", 90),
+    "GitLab token": ("high", 93),
+    "npm token": ("high", 93),
+    "database URL": ("high", 90),
+    "email:password": ("high", 85),
+    "SQL insert sensitive table": ("medium", 68),
+    "password assignment": ("medium", 72),
+    "API key assignment": ("medium", 72),
+    "secret assignment": ("medium", 70),
+}
+PLACEHOLDER_MARKERS = ("example", "sample", "test", "dummy", "changeme", "your_")
+
+
+@dataclass(frozen=True)
+class Detection:
+    category: str
+    value: str
+    bucket: str
+    severity: str
+    confidence: int
+    label: str
+    is_primary: bool = False
+
+
+def score_detection(category, value, bucket):
+    """Return (severity, confidence) for a detection."""
+    if category == "keyword":
+        if isinstance(value, str) and value.startswith(REGEX_PREFIX):
+            severity, confidence = "medium", 55
+        else:
+            severity, confidence = "low", 40
+    else:
+        profile = DETECTION_PROFILES.get(category)
+        if profile:
+            severity, confidence = profile
+        elif bucket == "passwords":
+            severity, confidence = "high", 75
+        else:
+            severity, confidence = "medium", 60
+
+    lowered = (value or "").lower()
+    if any(marker in lowered for marker in PLACEHOLDER_MARKERS):
+        confidence = max(0, confidence - 20)
+    return severity, confidence
+
+
+def detection_label(category, value):
+    """Return the display/save label matching the current file naming logic."""
+    if category == "email:password":
+        return "email:password"
+    if category == "keyword":
+        return sanitize_filename("keyword_" + value)
+    return sanitize_filename(category)
 
 
 class TransientFetchError(Exception):
@@ -229,14 +300,8 @@ class ScavUtility:
             searchterms.add(tmpline)
         return searchterms
 
-    def analyze_content(self, content, search_terms):
-        """Scan paste content for credentials or other sensitive data.
-
-        content: iterable of lines (a str split on newlines works too).
-        Returns a list of (category, value, bucket) tuples where bucket is
-        "passwords" or "sensitive". Categories cover email:password pairs,
-        precise patterns, and substring or re: regex search terms.
-        """
+    def _scan_content(self, content, search_terms):
+        """Return raw (category, value, bucket) matches for each line."""
         matches = []
         seen = set()
 
@@ -282,6 +347,35 @@ class ScavUtility:
                     add("keyword", search_item, "sensitive")
 
         return matches
+
+    def analyze_content(self, content, search_terms):
+        """Return raw (category, value, bucket) tuples for compatibility."""
+        return self._scan_content(content, search_terms)
+
+    def analyze_detections(self, content, search_terms):
+        """Return scored Detection objects, marking the primary match."""
+        matches = self._scan_content(content, search_terms)
+        primary_index = None
+        for index, (_category, _value, bucket) in enumerate(matches):
+            if bucket == "passwords":
+                primary_index = index
+                break
+        if primary_index is None and matches:
+            primary_index = 0
+
+        results = []
+        for index, (category, value, bucket) in enumerate(matches):
+            severity, confidence = score_detection(category, value, bucket)
+            results.append(Detection(
+                category=category,
+                value=value,
+                bucket=bucket,
+                severity=severity,
+                confidence=confidence,
+                label=detection_label(category, value),
+                is_primary=(index == primary_index),
+            ))
+        return results
 
     def archivepastes(self, directory):
         if not load_archive_enabled():
@@ -365,6 +459,292 @@ class DatabaseTracker:
         self.conn.commit()
 
 
+class DetectionStore:
+    """SQLite index for scored detections. Separate from the dedup tracker DB."""
+
+    def __init__(self, db_path=None):
+        self.db_path = db_path or DETECTION_DB
+        parent = os.path.dirname(self.db_path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        self.conn = sqlite3.connect(self.db_path)
+        self.conn.execute("PRAGMA journal_mode=WAL")
+        self.conn.execute("PRAGMA busy_timeout=5000")
+        self.conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS detections (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                source TEXT NOT NULL,
+                paste_id TEXT NOT NULL,
+                category TEXT NOT NULL,
+                value TEXT NOT NULL,
+                bucket TEXT NOT NULL,
+                label TEXT NOT NULL,
+                severity TEXT NOT NULL CHECK(severity IN ('high','medium','low')),
+                confidence INTEGER NOT NULL CHECK(confidence BETWEEN 0 AND 100),
+                is_primary INTEGER NOT NULL DEFAULT 0,
+                detected_at REAL NOT NULL,
+                UNIQUE(source, paste_id, category, value, bucket)
+            )
+            """
+        )
+        self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_detections_recent "
+            "ON detections(is_primary, detected_at DESC)"
+        )
+        self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_detections_top "
+            "ON detections(is_primary, label)"
+        )
+        self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_detections_paste "
+            "ON detections(source, paste_id)"
+        )
+        self.conn.execute(
+            "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)"
+        )
+        self.conn.commit()
+
+    def record_paste(self, source, paste_id, detections, detected_at=None):
+        if detected_at is None:
+            detected_at = time.time()
+        rows = [
+            (
+                source,
+                paste_id,
+                d.category,
+                d.value,
+                d.bucket,
+                d.label,
+                d.severity,
+                int(d.confidence),
+                1 if d.is_primary else 0,
+                float(detected_at),
+            )
+            for d in detections
+        ]
+        if not rows:
+            return
+        self.conn.executemany(
+            """
+            INSERT INTO detections
+                (source, paste_id, category, value, bucket, label,
+                 severity, confidence, is_primary, detected_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(source, paste_id, category, value, bucket) DO UPDATE SET
+                label = excluded.label,
+                severity = excluded.severity,
+                confidence = excluded.confidence,
+                is_primary = excluded.is_primary,
+                detected_at = excluded.detected_at
+            """,
+            rows,
+        )
+        self.conn.commit()
+
+    def recent(self, limit=10):
+        rows = self.conn.execute(
+            "SELECT detected_at, source, label, severity, confidence "
+            "FROM detections WHERE is_primary = 1 "
+            "ORDER BY detected_at DESC LIMIT ?",
+            (int(limit),),
+        ).fetchall()
+        return rows
+
+    def top_types(self, limit=10):
+        rows = self.conn.execute(
+            "SELECT label, COUNT(*) AS count FROM detections "
+            "WHERE is_primary = 1 GROUP BY label "
+            "ORDER BY count DESC, label ASC LIMIT ?",
+            (int(limit),),
+        ).fetchall()
+        return [(label, count) for label, count in rows]
+
+    def has_rows(self):
+        return self.conn.execute("SELECT 1 FROM detections LIMIT 1").fetchone() is not None
+
+    def get_meta(self, key):
+        row = self.conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return row[0] if row else None
+
+    def set_meta(self, key, value):
+        self.conn.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+            (key, str(value)),
+        )
+        self.conn.commit()
+
+    def close(self):
+        self.conn.close()
+
+
+_detection_store = None
+
+
+def get_detection_store():
+    global _detection_store
+    if _detection_store is None:
+        _detection_store = DetectionStore()
+    return _detection_store
+
+
+def record_detections(source, paste_id, detections, detected_at=None):
+    """Best-effort detection index write. Never blocks paste saving."""
+    try:
+        get_detection_store().record_paste(source, paste_id, detections, detected_at)
+    except Exception as e:
+        log("WARN", "failed to record detections for " + source + " " + paste_id + ": " + str(e))
+
+
+def _acquire_backfill_lock():
+    os.makedirs("logs", exist_ok=True)
+    lock = open(DETECTION_BACKFILL_LOCK, "a+")
+    if fcntl is not None:
+        try:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            lock.close()
+            return None
+    return lock
+
+
+def _release_backfill_lock(lock):
+    if fcntl is not None:
+        try:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+    lock.close()
+
+
+def _normalize_primary(detections, kind, file_label):
+    bucket = "passwords" if kind == "passwords" else "sensitive"
+    primary_index = None
+    for index, detection in enumerate(detections):
+        if detection.bucket == bucket:
+            primary_index = index
+            break
+
+    if primary_index is not None:
+        normalized = []
+        for index, detection in enumerate(detections):
+            is_primary = index == primary_index
+            normalized.append(replace(
+                detection,
+                is_primary=is_primary,
+                label=file_label if is_primary else detection.label,
+            ))
+        return normalized
+
+    if kind == "passwords":
+        category = "email:password"
+        value = ""
+    elif file_label.startswith("keyword_"):
+        category = "keyword"
+        value = file_label[len("keyword_"):]
+    else:
+        category = file_label
+        value = file_label
+
+    severity, confidence = score_detection(category, value, bucket)
+    fallback = Detection(
+        category=category,
+        value=value,
+        bucket=bucket,
+        severity=severity,
+        confidence=confidence,
+        label=file_label,
+        is_primary=True,
+    )
+    return [replace(detection, is_primary=False) for detection in detections] + [fallback]
+
+
+def _backfill_into(store, tools, search_terms):
+    files_seen = 0
+    rows_written = 0
+    for source in DETECTION_SOURCES:
+        for kind, base_dir in (
+            ("passwords", "data/files_with_passwords"),
+            ("sensitive", "data/otherSensitivePastes"),
+        ):
+            directory = os.path.join(base_dir, source)
+            try:
+                entries = os.listdir(directory)
+            except FileNotFoundError:
+                continue
+
+            for entry in entries:
+                filepath = os.path.join(directory, entry)
+                if not os.path.isfile(filepath):
+                    continue
+
+                if kind == "passwords":
+                    paste_id = entry
+                    file_label = "email:password"
+                elif "_" in entry:
+                    file_label, paste_id = entry.rsplit("_", 1)
+                else:
+                    file_label = entry
+                    paste_id = entry
+
+                try:
+                    with open(filepath, errors="replace") as f:
+                        content = f.read()
+                    detected_at = os.path.getmtime(filepath)
+                except OSError as e:
+                    log("WARN", "failed to read " + filepath + ": " + str(e))
+                    continue
+
+                detections = tools.analyze_detections(content.splitlines(), search_terms)
+                detections = _normalize_primary(detections, kind, file_label)
+                store.record_paste(source, paste_id, detections, detected_at)
+                files_seen += 1
+                rows_written += len(detections)
+    return files_seen, rows_written
+
+
+def backfill_detection_index():
+    """Force a read-only rescan of existing hit files into the detection store."""
+    lock = _acquire_backfill_lock()
+    if lock is None:
+        return None
+    try:
+        store = DetectionStore()
+        try:
+            tools = ScavUtility()
+            search_terms = tools.loadSearchTerms()
+            files_seen, rows_written = _backfill_into(store, tools, search_terms)
+            store.set_meta("backfilled_at", str(time.time()))
+            return files_seen, rows_written
+        finally:
+            store.close()
+    finally:
+        _release_backfill_lock(lock)
+
+
+def ensure_detection_backfill():
+    """Run the one-time legacy backfill if it has not happened yet."""
+    lock = _acquire_backfill_lock()
+    if lock is None:
+        return False
+    try:
+        store = DetectionStore()
+        try:
+            if store.get_meta("backfilled_at"):
+                return True
+            tools = ScavUtility()
+            search_terms = tools.loadSearchTerms()
+            files_seen, rows_written = _backfill_into(store, tools, search_terms)
+            store.set_meta("backfilled_at", str(time.time()))
+            log("OK", "backfilled " + str(files_seen) + " detection file(s), wrote "
+                + str(rows_written) + " row(s)")
+            return True
+        finally:
+            store.close()
+    finally:
+        _release_backfill_lock(lock)
+
+
 # ---------------------------------------------------------------------------
 # Shared helpers for scrapers
 # ---------------------------------------------------------------------------
@@ -385,7 +765,8 @@ def save_paste(source_dir, paste_id, pastepath, content, search_terms):
     """Analyze content and save to appropriate dir. Returns hit count."""
     safe_id = paste_id.replace("/", "--")
     tools = ScavUtility()
-    matches = tools.analyze_content(content.splitlines(), search_terms)
+    detections = tools.analyze_detections(content.splitlines(), search_terms)
+    matches = [(d.category, d.value, d.bucket) for d in detections]
 
     for category, value, _ in matches:
         log("OK", category + " detected - " + short(value))
@@ -406,6 +787,13 @@ def save_paste(source_dir, paste_id, pastepath, content, search_terms):
             label = sanitize_filename(cat)
         shutil.copy2(pastepath, "data/otherSensitivePastes/" + source_dir + "/" + label + "_" + safe_id)
         log("OK", "sensitive data saved to data/otherSensitivePastes/" + source_dir + "/ (" + paste_id + ")")
+
+    if detections:
+        try:
+            detected_at = os.path.getmtime(pastepath)
+        except OSError:
+            detected_at = None
+        record_detections(source_dir, paste_id, detections, detected_at)
     return hitcounter
 
 

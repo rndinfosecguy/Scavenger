@@ -8,7 +8,7 @@ from bs4 import BeautifulSoup, SoupStrainer
 import requests
 from classes.utility import (
     PASTE_ID_RE, ScavUtility, DatabaseTracker, banner, divider, is_permanent_http_status,
-    log, panel, sanitize_filename, short, setup_signals, mark_crawled,
+    log, panel, record_detections, sanitize_filename, short, setup_signals, mark_crawled,
 )
 
 running = setup_signals()
@@ -95,7 +95,8 @@ while running[0]:
                         continue
                     pastecontent = curPaste.content.decode('utf-8', errors='replace')
 
-                    matches = tools.analyze_content(pastecontent.splitlines(), searchTerms)
+                    detections = tools.analyze_detections(pastecontent.splitlines(), searchTerms)
+                    matches = [(d.category, d.value, d.bucket) for d in detections]
 
                     pastepath = "data/raw_pastes/pastebin/" + paste_id
                     with open(pastepath, "wb") as f:
@@ -120,6 +121,12 @@ while running[0]:
                             label = sanitize_filename(cat)
                         log("OK", "sensitive data saved to data/otherSensitivePastes/pastebin/ (" + paste_id + ")")
                         shutil.copy2(pastepath, "data/otherSensitivePastes/pastebin/" + label + "_" + paste_id)
+                    if detections:
+                        try:
+                            detected_at = os.path.getmtime(pastepath)
+                        except OSError:
+                            detected_at = None
+                        record_detections("pastebin", paste_id, detections, detected_at)
                     tracked.add(paste_id)
 
                     log("INFO", "sleeping 20s till the next paste")

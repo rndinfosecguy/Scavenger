@@ -13,7 +13,7 @@ from bs4 import BeautifulSoup, SoupStrainer
 
 from classes.utility import (
     DatabaseTracker, ScavUtility, banner, divider, is_permanent_http_status, log,
-    sanitize_filename, short, setup_signals, mark_crawled,
+    record_detections, sanitize_filename, short, setup_signals, mark_crawled,
 )
 
 running = setup_signals()
@@ -90,7 +90,8 @@ while running[0]:
                     f.write(content)
                 newcounter += 1
 
-                matches = tools.analyze_content(content.splitlines(), searchTerms)
+                detections = tools.analyze_detections(content.splitlines(), searchTerms)
+                matches = [(d.category, d.value, d.bucket) for d in detections]
                 del content
                 for category, value, _ in matches:
                     log("OK", category + " detected - " + short(value))
@@ -110,8 +111,15 @@ while running[0]:
                         label = sanitize_filename(cat)
                     log("OK", "sensitive data saved to data/otherSensitivePastes/github/ (" + gist_id + ")")
                     shutil.copy2(pastepath, "data/otherSensitivePastes/github/" + label + "_" + gist_id)
+                if detections:
+                    try:
+                        detected_at = os.path.getmtime(pastepath)
+                    except OSError:
+                        detected_at = None
+                    record_detections("github", gist_id, detections, detected_at)
                 tracked.add(gist_id)
                 del matches
+                del detections
 
                 time.sleep(random.randint(15, 30))
             except Exception as e:

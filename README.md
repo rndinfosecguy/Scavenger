@@ -5,7 +5,7 @@
   <img src="scavenger_logo.png" alt="Scavenger logo">
 </picture>
 
-**v3.9.1** — [CHANGELOG](CHANGELOG.md)
+**v3.10.2** — [CHANGELOG](CHANGELOG.md)
 
 Multi-source OSINT credential-leak crawler for paste sites.
 
@@ -126,10 +126,13 @@ data/
 | File | Purpose |
 |------|---------|
 | `scavenger.py` | Control script - launches modules via tmux |
-| `classes/utility.py` | Shared helpers: detection, database, archive, scraper loop |
+| `classes/utility.py` | Shared helpers: detection, scoring, SQLite stores, archive, scraper loop |
+| `backfill_detections.py` | One-time backfill for the SQLite detection index |
 | `scraper_*.py` | One scraper per source |
 | `dashboard.py` | Web dashboard |
 | `setup.sh` | Setup to create dirs and install dependencies |
+
+Detection metadata and severity/confidence scores are indexed in `logs/detections.db`; existing paste directories and filenames are unchanged. Existing active instances upgrading from a version **< 3.10.0** are backfilled automatically on first dashboard access. New detections are recorded automatically. To force a full rescan manually, run `python3 backfill_detections.py`.
 
 ## License
 

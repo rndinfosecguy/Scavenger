@@ -10,7 +10,8 @@ import time
 
 import requests
 from classes.utility import (
-    ScavUtility, DatabaseTracker, banner, divider, log, sanitize_filename, short, setup_signals, mark_crawled,
+    ScavUtility, DatabaseTracker, banner, divider, log, record_detections,
+    sanitize_filename, short, setup_signals, mark_crawled,
 )
 
 running = setup_signals()
@@ -65,7 +66,8 @@ def handle(response):
         with open(pastepath, "w") as f:
             f.write(content)
 
-        matches = tools.analyze_content(content.splitlines(), searchTerms)
+        detections = tools.analyze_detections(content.splitlines(), searchTerms)
+        matches = [(d.category, d.value, d.bucket) for d in detections]
         for category, value, _ in matches:
             log("OK", category + " detected - " + short(value))
 
@@ -82,6 +84,12 @@ def handle(response):
                 label = sanitize_filename(cat)
             log("OK", "sensitive data saved to data/otherSensitivePastes/pastesio/ (" + paste_id + ")")
             shutil.copy2(pastepath, "data/otherSensitivePastes/pastesio/" + label + "_" + paste_id)
+        if detections:
+            try:
+                detected_at = os.path.getmtime(pastepath)
+            except OSError:
+                detected_at = None
+            record_detections("pastesio", paste_id, detections, detected_at)
         tried.add(paste_id)
         return True
 

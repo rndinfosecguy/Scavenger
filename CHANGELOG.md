@@ -1,5 +1,26 @@
 # Changelog
 
+## 3.10.2 — 2026-12-17
+
+### Changed
+- **Recent detections spacing** — reduced the source column width so severity badges sit closer to the source name.
+
+## 3.10.1 — 2026-12-17
+
+### Fixed
+- **Automatic detection backfill** — existing hit files are now indexed automatically on first dashboard access when the detection database has no `backfilled_at` marker, using a filesystem lock and a `meta` table. This prevents legacy detections from disappearing after the first new detection. `backfill_detections.py` remains available for a forced manual rescan.
+
+## 3.10.0 — 2026-12-17
+
+### Added
+- **Severity and confidence scoring** — detections receive `high`/`medium`/`low` severity and 0-100 confidence using a deterministic table; placeholder values lower confidence.
+- **SQLite detection index** — new `logs/detections.db` stores all matches with primary flags, labels, scores, and timestamps. Existing paste directories and filenames are unchanged.
+- **Backfill script** — `python3 backfill_detections.py` indexes existing hit files read-only, preserving labels and file mtimes.
+
+### Changed
+- **Dashboard** — recent detections show severity and confidence from the detection index, with file-scan fallback when the database is empty or missing.
+- **Tweetbot** — tweets include each leak's severity; queued leaks are prioritized by severity, then confidence, then source priority.
+
 ## 3.9.1 — 2026-12-15
 
 ### Changed
