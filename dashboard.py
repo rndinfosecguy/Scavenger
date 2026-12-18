@@ -1,4 +1,5 @@
 import datetime
+import html
 import http.server
 import os
 import re
@@ -11,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+from urllib.parse import quote
 
 from classes.utility import (
     ARCHIVE_THRESHOLD,
@@ -59,6 +61,24 @@ SOURCE_ORDER = {
     "ideone": 6,
     "pastegg": 7,
 }
+
+SOURCE_URLS = {
+    "pastebin": "https://pastebin.com/raw/",
+    "pastesio": "https://pastes.io/raw/",
+    "github": "https://gist.github.com/",
+    "dpaste": "https://dpaste.com/",
+    "pastecode": "https://pastecode.io/s/",
+    "gitlab": "https://gitlab.com/-/snippets/",
+    "ideone": "https://ideone.com/",
+    "pastegg": "https://paste.gg/",
+}
+
+
+def paste_url(source, paste_id):
+    base = SOURCE_URLS.get(source)
+    if not base or not paste_id:
+        return ""
+    return base + quote(str(paste_id), safe="")
 
 SOURCE_PALETTE = (
     "#7fd6ff",  # sky
@@ -193,7 +213,7 @@ def source_is_online(source):
 
 
 def _scan_detections():
-    """Walk password/sensitive dirs once and return (mtime, source, label, filename)."""
+    """Walk password/sensitive dirs once and return (mtime, source, label, filename, paste_id)."""
     entries = []
     for source in SOURCES:
         for key, fixed_label in (("passwords", "email:password"), ("sensitive", None)):
@@ -205,11 +225,16 @@ def _scan_detections():
                         continue
                     if fixed_label:
                         label = fixed_label
+                        paste_id = f
                     else:
-                        label = f.rsplit("_", 1)[0] if "_" in f else f
+                        if "_" in f:
+                            label, paste_id = f.rsplit("_", 1)
+                        else:
+                            label = f
+                            paste_id = f
                         if not label:
                             label = f
-                    entries.append((os.path.getmtime(path), source, label, f))
+                    entries.append((os.path.getmtime(path), source, label, f, paste_id))
             except FileNotFoundError:
                 pass
     return entries
@@ -282,22 +307,22 @@ def collect_top_types(limit=10):
     if db_rows is not None:
         return db_rows
     from collections import Counter
-    counts = Counter(label for _, _, label, _ in _detection_snapshot())
+    counts = Counter(label for _, _, label, _, _ in _detection_snapshot())
     return counts.most_common(limit)
 
 
 def collect_recent(limit=10):
     """Return recent primary detections from SQLite, falling back to files.
 
-    Tuple shape: (mtime, source, label, filename, severity, confidence).
+    Tuple shape: (mtime, source, label, filename, severity, confidence, paste_id).
     """
     db_rows = _query_detection_db("recent", limit)
     if db_rows is not None:
-        return [(ts, source, label, "", severity, confidence)
-                for ts, source, label, severity, confidence in db_rows]
+        return [(ts, source, label, "", severity, confidence, paste_id)
+                for ts, source, label, severity, confidence, paste_id in db_rows]
     entries = sorted(_detection_snapshot(), key=lambda x: x[0], reverse=True)
-    return [(mtime, source, label, filename, None, None)
-            for mtime, source, label, filename in entries[:limit]]
+    return [(mtime, source, label, filename, None, None, paste_id)
+            for mtime, source, label, filename, paste_id in entries[:limit]]
 
 
 def _collect_stats():
@@ -354,7 +379,7 @@ def build_page():
                    '<span class="panel-meta">latest first</span></div>'
                    '<div class="panel-body" id="recent-body">')
     if recent:
-        for mtime, source, label, _, severity, confidence in recent:
+        for mtime, source, label, _, severity, confidence, paste_id in recent:
             age = time.time() - mtime
             if age < 60:
                 ts = "just now"
@@ -371,13 +396,21 @@ def build_page():
                                  + '">' + str(severity).upper() + ' ' + str(confidence) + '</span>')
             else:
                 severity_html = '<span class="recent-severity"></span>'
+            link = paste_url(source, paste_id)
+            if link:
+                row_open = ('<a class="recent-row" href="' + html.escape(link, quote=True)
+                            + '" target="_blank" rel="noopener noreferrer">')
+                row_close = '</a>\n'
+            else:
+                row_open = '<div class="recent-row">'
+                row_close = '</div>\n'
             recent_html += (
-                '<div class="recent-row">'
+                row_open
                 + '<span class="recent-time">' + ts + '</span>'
                 + '<span class="recent-source"><span class="src-mark src-mark-sm" style="--source-color: ' + SOURCE_COLORS.get(source, "var(--muted)") + '">' + SOURCE_TAGS.get(source, "?") + '</span>' + SOURCE_LABELS.get(source, source) + '</span>'
                 + severity_html
                 + '<span class="recent-label">' + label + '</span>'
-                + '</div>\n'
+                + row_close
             )
     else:
         recent_html += '<div class="empty">No detections recorded yet.</div>'
@@ -757,8 +790,13 @@ def build_page():
     gap: .6rem;
     padding: .4rem 0;
     font-size: .68rem;
+    color: inherit;
+    text-decoration: none;
   }
   .recent-row + .recent-row { border-top: 1px solid rgba(255,255,255,.035); }
+  a.recent-row:hover { background: rgba(255,255,255,.025); }
+  a.recent-row:hover .recent-label { color: var(--green); }
+  .recent-row:focus-visible { outline: 1px solid var(--green); outline-offset: 2px; }
   .recent-time { color: var(--muted); font-size: .58rem; font-variant-numeric: tabular-nums; }
   .recent-severity {
     font-size: .5rem;
@@ -986,7 +1024,9 @@ var t=a<60?'just now':a<3600?Math.floor(a/60)+'m ago':a<86400?Math.floor(a/3600)
 var mark=I[r.source]?'<span class="src-mark src-mark-sm" style="--source-color:'+(C[r.source]||'var(--muted)')+'">'+I[r.source]+'</span>':'';
 var sev='<span class="recent-severity"></span>';
 if(r.severity){sev='<span class="recent-severity sev-'+String(r.severity).toLowerCase()+'">'+String(r.severity).toUpperCase()+' '+r.confidence+'</span>';}
-h+='<div class="recent-row"><span class="recent-time">'+t+'</span><span class="recent-source">'+mark+(D[r.source]||r.source)+'</span>'+sev+'<span class="recent-label">'+r.label+'</span></div>';
+var rowOpen=r.url?'<a class="recent-row" href="'+r.url+'" target="_blank" rel="noopener noreferrer">':'<div class="recent-row">';
+var rowClose=r.url?'</a>':'</div>';
+h+=rowOpen+'<span class="recent-time">'+t+'</span><span class="recent-source">'+mark+(D[r.source]||r.source)+'</span>'+sev+'<span class="recent-label">'+r.label+'</span>'+rowClose;
 }
 rb.innerHTML=h;
 }else{
@@ -1067,8 +1107,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         top_types = [{"label": lab, "count": cnt} for lab, cnt in collect_top_types(10)]
         recent = [
             {"ts": mtime, "source": s, "label": l,
-             "severity": sev, "confidence": conf}
-            for mtime, s, l, _, sev, conf in collect_recent(10)
+             "severity": sev, "confidence": conf,
+             "url": paste_url(s, paste_id)}
+            for mtime, s, l, _, sev, conf, paste_id in collect_recent(10)
         ]
         data = json.dumps({
             "totals": {"raw": totals["raw"], "pw": totals["passwords"], "sec": totals["sensitive"]},

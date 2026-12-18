@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.12.0 — 2026-12-18
+
+### Added
+- **Clickable recent detections** — recent detection rows now link to the original paste URL and open in a new browser tab. `/api/stats` recent entries include the `url` field.
+
 ## 3.11.0 — 2026-12-18
 
 ### Added

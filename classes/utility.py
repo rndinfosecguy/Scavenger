@@ -544,7 +544,7 @@ class DetectionStore:
 
     def recent(self, limit=10):
         rows = self.conn.execute(
-            "SELECT detected_at, source, label, severity, confidence "
+            "SELECT detected_at, source, label, severity, confidence, paste_id "
             "FROM detections WHERE is_primary = 1 "
             "ORDER BY detected_at DESC LIMIT ?",
             (int(limit),),
