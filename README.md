@@ -44,7 +44,7 @@ Additional: `-D` for the web dashboard, `-e`/`-u` to edit search terms/users.
 > [!IMPORTANT]
 > For users upgrading from **< 3.10.0**:
 > 
-> Detection metadata and severity/confidence scores were added and are indexed in `logs/detections.db`. Existing active instances upgrading from a version **< 3.10.0** are backfilled automatically on first dashboard access. However, I recommend using manual `python3 backfill_detections.py`. I highly recommend not to cancel a backfill proccess and not running the manual backfill multiple times as this might brick the application. If you messed up remove the detections table with `rm logs/detections.db` and start again with `python3 backfill_detections.py`. All new detections are recorded automatically and the paste folder structure and behaviour under `data/` remains as it is.
+> Detection metadata and severity/confidence scores were added and are indexed in `logs/detections.db`. Existing active instances upgrading from a version **< 3.10.0** are backfilled automatically on first dashboard access. However, I recommend using manual `python3 backfill_detections.py` instead and I highly recommend not to cancel a backfill proccess and not running the manual backfill multiple times as this might brick the application. If you messed up remove the detections table with `rm logs/detections.db` and start again with `python3 backfill_detections.py`. All new detections are recorded automatically and the paste folder structure and behaviour under `data/` remains as it is.
 
 ## Setup
 
