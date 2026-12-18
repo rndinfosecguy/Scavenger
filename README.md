@@ -5,7 +5,7 @@
   <img src="scavenger_logo.png" alt="Scavenger logo">
 </picture>
 
-**v3.10.2** — [CHANGELOG](CHANGELOG.md)
+**v3.11.0** — [CHANGELOG](CHANGELOG.md)
 
 Multi-source OSINT credential-leak crawler for paste sites.
 
@@ -132,7 +132,9 @@ data/
 | `dashboard.py` | Web dashboard |
 | `setup.sh` | Setup to create dirs and install dependencies |
 
-Detection metadata and severity/confidence scores are indexed in `logs/detections.db`; existing paste directories and filenames are unchanged. Existing active instances upgrading from a version **< 3.10.0** are backfilled automatically on first dashboard access. New detections are recorded automatically. To force a full rescan manually, run `python3 backfill_detections.py`.
+> [!IMPORTANT]
+> For users upgrading from **< 3.10.0**:
+> Detection metadata and severity/confidence scores are indexed in `logs/detections.db`; existing paste directories and filenames are unchanged. Existing active instances upgrading from a version **< 3.10.0** are backfilled automatically on first dashboard access; the dashboard server log shows start, periodic progress, and completion. Manual `python3 backfill_detections.py` runs log the same progress in the terminal. New detections are recorded automatically. To force a full rescan manually, run `python3 backfill_detections.py`. I highly recommend not to cancel a backfill proccess and not running the manual backfill multiple times as this might brick the application. If you messed up remove the detections table with `rm logs/detections.db` and start again with `python3 backfill_detections.py`.
 
 ## License
 

@@ -12,7 +12,13 @@ import sys
 import threading
 import time
 
-from classes.utility import ARCHIVE_THRESHOLD, DETECTION_DB, DetectionStore, ensure_detection_backfill
+from classes.utility import (
+    ARCHIVE_THRESHOLD,
+    DETECTION_DB,
+    DetectionStore,
+    ensure_detection_backfill,
+    log as utility_log,
+)
 
 PORT = 8080
 HOST = "127.0.0.1"
@@ -102,6 +108,7 @@ _scan_cache = {}
 _scan_lock = threading.Lock()
 _backfill_checked = False
 _backfill_check_lock = threading.Lock()
+_backfill_thread = None
 
 
 def _cached(key, builder):
@@ -212,16 +219,41 @@ def _detection_snapshot():
     return _cached("detections", _scan_detections)
 
 
-def _ensure_detection_index():
+def _backfill_marker_set():
+    if not os.path.exists(DETECTION_DB):
+        return False
+    try:
+        store = DetectionStore(DETECTION_DB)
+        try:
+            return bool(store.get_meta("backfilled_at"))
+        finally:
+            store.close()
+    except Exception:
+        return False
+
+
+def _run_backfill_thread():
     global _backfill_checked
+    try:
+        if ensure_detection_backfill():
+            _backfill_checked = True
+    except Exception as e:
+        utility_log("WARN", "detection backfill failed: " + str(e))
+
+
+def _ensure_detection_index():
+    global _backfill_checked, _backfill_thread
     if _backfill_checked:
         return True
     with _backfill_check_lock:
         if _backfill_checked:
             return True
-        if ensure_detection_backfill():
+        if _backfill_marker_set():
             _backfill_checked = True
             return True
+        if _backfill_thread is None or not _backfill_thread.is_alive():
+            _backfill_thread = threading.Thread(target=_run_backfill_thread, daemon=True)
+            _backfill_thread.start()
         return False
 
 

@@ -617,6 +617,21 @@ def _release_backfill_lock(lock):
     lock.close()
 
 
+def _count_detection_files():
+    total = 0
+    for source in DETECTION_SOURCES:
+        for base_dir in ("data/files_with_passwords", "data/otherSensitivePastes"):
+            directory = os.path.join(base_dir, source)
+            try:
+                entries = os.listdir(directory)
+            except FileNotFoundError:
+                continue
+            for entry in entries:
+                if os.path.isfile(os.path.join(directory, entry)):
+                    total += 1
+    return total
+
+
 def _normalize_primary(detections, kind, file_label):
     bucket = "passwords" if kind == "passwords" else "sensitive"
     primary_index = None
@@ -659,9 +674,15 @@ def _normalize_primary(detections, kind, file_label):
     return [replace(detection, is_primary=False) for detection in detections] + [fallback]
 
 
-def _backfill_into(store, tools, search_terms):
+def _backfill_into(store, tools, search_terms, verbose=True):
+    total = _count_detection_files()
+    if verbose:
+        log("INFO", "starting detection backfill (" + str(total) + " files)")
+
     files_seen = 0
     rows_written = 0
+    processed = 0
+    last_log = time.monotonic()
     for source in DETECTION_SOURCES:
         for kind, base_dir in (
             ("passwords", "data/files_with_passwords"),
@@ -678,32 +699,40 @@ def _backfill_into(store, tools, search_terms):
                 if not os.path.isfile(filepath):
                     continue
 
-                if kind == "passwords":
-                    paste_id = entry
-                    file_label = "email:password"
-                elif "_" in entry:
-                    file_label, paste_id = entry.rsplit("_", 1)
-                else:
-                    file_label = entry
-                    paste_id = entry
-
+                processed += 1
                 try:
-                    with open(filepath, errors="replace") as f:
-                        content = f.read()
-                    detected_at = os.path.getmtime(filepath)
-                except OSError as e:
-                    log("WARN", "failed to read " + filepath + ": " + str(e))
-                    continue
+                    if kind == "passwords":
+                        paste_id = entry
+                        file_label = "email:password"
+                    elif "_" in entry:
+                        file_label, paste_id = entry.rsplit("_", 1)
+                    else:
+                        file_label = entry
+                        paste_id = entry
 
-                detections = tools.analyze_detections(content.splitlines(), search_terms)
-                detections = _normalize_primary(detections, kind, file_label)
-                store.record_paste(source, paste_id, detections, detected_at)
-                files_seen += 1
-                rows_written += len(detections)
+                    try:
+                        with open(filepath, errors="replace") as f:
+                            content = f.read()
+                        detected_at = os.path.getmtime(filepath)
+                    except OSError as e:
+                        log("WARN", "failed to read " + filepath + ": " + str(e))
+                        continue
+
+                    detections = tools.analyze_detections(content.splitlines(), search_terms)
+                    detections = _normalize_primary(detections, kind, file_label)
+                    store.record_paste(source, paste_id, detections, detected_at)
+                    files_seen += 1
+                    rows_written += len(detections)
+                finally:
+                    now = time.monotonic()
+                    if verbose and (processed == total or now - last_log >= 1.0):
+                        log("INFO", "backfill progress " + str(processed) + "/" + str(total)
+                            + " [" + source + "]")
+                        last_log = now
     return files_seen, rows_written
 
 
-def backfill_detection_index():
+def backfill_detection_index(verbose=True):
     """Force a read-only rescan of existing hit files into the detection store."""
     lock = _acquire_backfill_lock()
     if lock is None:
@@ -713,7 +742,9 @@ def backfill_detection_index():
         try:
             tools = ScavUtility()
             search_terms = tools.loadSearchTerms()
-            files_seen, rows_written = _backfill_into(store, tools, search_terms)
+            files_seen, rows_written = _backfill_into(
+                store, tools, search_terms, verbose=verbose
+            )
             store.set_meta("backfilled_at", str(time.time()))
             return files_seen, rows_written
         finally:
@@ -722,7 +753,7 @@ def backfill_detection_index():
         _release_backfill_lock(lock)
 
 
-def ensure_detection_backfill():
+def ensure_detection_backfill(verbose=True):
     """Run the one-time legacy backfill if it has not happened yet."""
     lock = _acquire_backfill_lock()
     if lock is None:
@@ -734,7 +765,9 @@ def ensure_detection_backfill():
                 return True
             tools = ScavUtility()
             search_terms = tools.loadSearchTerms()
-            files_seen, rows_written = _backfill_into(store, tools, search_terms)
+            files_seen, rows_written = _backfill_into(
+                store, tools, search_terms, verbose=verbose
+            )
             store.set_meta("backfilled_at", str(time.time()))
             log("OK", "backfilled " + str(files_seen) + " detection file(s), wrote "
                 + str(rows_written) + " row(s)")

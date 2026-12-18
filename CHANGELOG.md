@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.11.0 — 2026-12-18
+
+### Added
+- **Detection backfill progress** — automatic backfill logs start, periodic processed/total progress, and completion to the dashboard server log; manual `backfill_detections.py` runs log the same progress in the terminal.
+
 ## 3.10.2 — 2026-12-17
 
 ### Changed
