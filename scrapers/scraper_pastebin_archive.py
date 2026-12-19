@@ -1,7 +1,6 @@
 #!/usr/bin/python
 import sys, os; sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 """Pastebin archive scraper — polls https://pastebin.com/archive for new pastes."""
-import re
 from classes.utility import PASTE_ID_RE, TransientFetchError, is_permanent_http_status, run_scraper
 
 UA = "Mozilla/5.0 (Windows NT 6.1; rv:31.0) Gecko/20100101 Firefox/31.0"

@@ -1,14 +1,13 @@
 #!/usr/bin/python
 """paste.gg scraper — polls https://api.paste.gg/v1/pastes for new pastes."""
 import sys, os; sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import json
 import random
 import time
 
 import requests
 from classes.utility import (
     ScavUtility, DatabaseTracker, banner, divider, is_permanent_http_status, log,
-    sanitize_filename, short, save_paste, setup_signals, mark_crawled,
+    save_paste, setup_signals, mark_crawled,
 )
 
 running = setup_signals()

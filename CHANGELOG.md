@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.12.1 — 2026-12-19
+
+### Changed
+- **Cleanup** — removed unused imports and the unused `ScavUtility.analyze_content()` compatibility wrapper; GitHub gist, Pastebin track, and Pastes.io scrapers now use the shared `save_paste()` helper instead of duplicating save/detection logic.
+- **Placeholder folders** — corrected the `pastesoi` placeholder directories to `pastesio` to match the runtime source name.
+- **Repository ignores** — expanded `.gitignore` for runtime data, logs, archives, plans, and local artifacts while keeping placeholder READMEs trackable.
+
+### Fixed
+- **Stale log file** — removed the tracked empty `logs/findSensitiveData_othersensitivedata.log`.
+
 ## 3.12.0 — 2026-12-18
 
 ### Added

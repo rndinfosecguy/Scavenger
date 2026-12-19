@@ -2,10 +2,8 @@
 import sys, os; sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 """GitHub gist scraper — polls https://gist.github.com/discover for new gists."""
 import gc
-import os
 import random
 import re
-import shutil
 import time
 
 import requests
@@ -13,7 +11,7 @@ from bs4 import BeautifulSoup, SoupStrainer
 
 from classes.utility import (
     DatabaseTracker, ScavUtility, banner, divider, is_permanent_http_status, log,
-    record_detections, sanitize_filename, short, setup_signals, mark_crawled,
+    save_paste, setup_signals, mark_crawled,
 )
 
 running = setup_signals()
@@ -90,36 +88,9 @@ while running[0]:
                     f.write(content)
                 newcounter += 1
 
-                detections = tools.analyze_detections(content.splitlines(), searchTerms)
-                matches = [(d.category, d.value, d.bucket) for d in detections]
+                hitcounter += save_paste("github", gist_id, pastepath, content, searchTerms)
                 del content
-                for category, value, _ in matches:
-                    log("OK", category + " detected - " + short(value))
-
-                passwords = [m for m in matches if m[2] == "passwords"]
-                sensitive = [m for m in matches if m[2] == "sensitive"]
-                if passwords:
-                    hitcounter += 1
-                    log("OK", "credentials saved to data/files_with_passwords/github/ (" + gist_id + ")")
-                    shutil.copy2(pastepath, "data/files_with_passwords/github/.")
-                elif sensitive:
-                    hitcounter += 1
-                    cat, val, _ = sensitive[0]
-                    if cat == "keyword":
-                        label = sanitize_filename("keyword_" + val)
-                    else:
-                        label = sanitize_filename(cat)
-                    log("OK", "sensitive data saved to data/otherSensitivePastes/github/ (" + gist_id + ")")
-                    shutil.copy2(pastepath, "data/otherSensitivePastes/github/" + label + "_" + gist_id)
-                if detections:
-                    try:
-                        detected_at = os.path.getmtime(pastepath)
-                    except OSError:
-                        detected_at = None
-                    record_detections("github", gist_id, detections, detected_at)
                 tracked.add(gist_id)
-                del matches
-                del detections
 
                 time.sleep(random.randint(15, 30))
             except Exception as e:

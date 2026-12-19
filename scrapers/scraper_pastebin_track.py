@@ -2,13 +2,12 @@
 import sys, os; sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 """Pastebin user track scraper — follows users listed in configs/users.txt."""
 import os
-import shutil
 import time
 from bs4 import BeautifulSoup, SoupStrainer
 import requests
 from classes.utility import (
     PASTE_ID_RE, ScavUtility, DatabaseTracker, banner, divider, is_permanent_http_status,
-    log, panel, record_detections, sanitize_filename, short, setup_signals, mark_crawled,
+    log, panel, save_paste, setup_signals, mark_crawled,
 )
 
 running = setup_signals()
@@ -95,38 +94,11 @@ while running[0]:
                         continue
                     pastecontent = curPaste.content.decode('utf-8', errors='replace')
 
-                    detections = tools.analyze_detections(pastecontent.splitlines(), searchTerms)
-                    matches = [(d.category, d.value, d.bucket) for d in detections]
-
                     pastepath = "data/raw_pastes/pastebin/" + paste_id
                     with open(pastepath, "wb") as f:
                         f.write(curPaste.content)
                     newcounter += 1
-
-                    for category, value, _ in matches:
-                        log("OK", category + " detected - " + short(value))
-
-                    passwords = [m for m in matches if m[2] == "passwords"]
-                    sensitive = [m for m in matches if m[2] == "sensitive"]
-                    if passwords:
-                        hitcounter += 1
-                        log("OK", "credentials saved to data/files_with_passwords/pastebin/ (" + paste_id + ")")
-                        shutil.copy2(pastepath, "data/files_with_passwords/pastebin/.")
-                    elif sensitive:
-                        hitcounter += 1
-                        cat, val, _ = sensitive[0]
-                        if cat == "keyword":
-                            label = sanitize_filename("keyword_" + val)
-                        else:
-                            label = sanitize_filename(cat)
-                        log("OK", "sensitive data saved to data/otherSensitivePastes/pastebin/ (" + paste_id + ")")
-                        shutil.copy2(pastepath, "data/otherSensitivePastes/pastebin/" + label + "_" + paste_id)
-                    if detections:
-                        try:
-                            detected_at = os.path.getmtime(pastepath)
-                        except OSError:
-                            detected_at = None
-                        record_detections("pastebin", paste_id, detections, detected_at)
+                    hitcounter += save_paste("pastebin", paste_id, pastepath, pastecontent, searchTerms)
                     tracked.add(paste_id)
 
                     log("INFO", "sleeping 20s till the next paste")

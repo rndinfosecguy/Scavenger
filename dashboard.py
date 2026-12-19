@@ -4,7 +4,6 @@ import http.server
 import os
 import re
 import signal
-import socket
 import sqlite3
 import socketserver
 import ssl

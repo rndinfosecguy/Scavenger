@@ -348,10 +348,6 @@ class ScavUtility:
 
         return matches
 
-    def analyze_content(self, content, search_terms):
-        """Return raw (category, value, bucket) tuples for compatibility."""
-        return self._scan_content(content, search_terms)
-
     def analyze_detections(self, content, search_terms):
         """Return scored Detection objects, marking the primary match."""
         matches = self._scan_content(content, search_terms)
