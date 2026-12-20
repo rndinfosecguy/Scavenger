@@ -1,0 +1,17 @@
+{
+  "queries": [
+    "context:global patterntype:regexp (AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16})",
+    "context:global patterntype:regexp (ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{23,}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{36})",
+    "context:global patterntype:regexp (sk_live_[0-9A-Za-z]{20,}|SG\\.[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{16,}|sk-ant-[A-Za-z0-9_-]{20,})",
+    "context:global patterntype:regexp (xox[baprs]-[0-9]{10,12}-[0-9A-Za-z-]{10,}-[0-9A-Za-z-]{20,32}|AIza[A-Za-z0-9_-]{35})",
+    "context:global \"BEGIN RSA PRIVATE KEY\"",
+    "context:global \"BEGIN OPENSSH PRIVATE KEY\""
+  ],
+  "exclude_files": "(^|/)(tests?|__tests__|specs?|fixtures?|mocks?|examples?|samples?|demos?|vendor|third_party|generated)(/|$)",
+  "max_results_per_query": 10,
+  "max_file_bytes": 262144,
+  "query_sleep": [10, 20],
+  "item_sleep": [4, 8],
+  "pass_sleep": 1800,
+  "backoff_max": 3600
+}

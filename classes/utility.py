@@ -1,5 +1,6 @@
 #!/usr/bin/python
 
+import base64
 import datetime
 import json
 import os
@@ -48,7 +49,7 @@ REGEX_PREFIX = "re:"
 
 DETECTION_DB = "logs/detections.db"
 DETECTION_BACKFILL_LOCK = "logs/.detections-backfill.lock"
-DETECTION_SOURCES = ["pastebin", "pastesio", "github", "dpaste", "pastecode", "gitlab", "ideone", "pastegg"]
+DETECTION_SOURCES = ["pastebin", "pastesio", "github", "dpaste", "pastecode", "gitlab", "ideone", "pastegg", "sourcegraph"]
 SEVERITY_RANK = {"high": 3, "medium": 2, "low": 1}
 DETECTION_PROFILES = {
     "private key header": ("high", 98),
@@ -72,7 +73,51 @@ DETECTION_PROFILES = {
     "API key assignment": ("medium", 72),
     "secret assignment": ("medium", 70),
 }
-PLACEHOLDER_MARKERS = ("example", "sample", "test", "dummy", "changeme", "your_")
+PLACEHOLDER_MARKERS = (
+    "example", "sample", "test", "dummy", "changeme", "your_", "fixture",
+    "fake", "placeholder", "redacted", "opaque", "sentinel",
+)
+KEYWORD_STRICT_SOURCES = {"sourcegraph"}
+MIN_CONFIDENCE_BY_SOURCE = {"sourcegraph": 60}
+
+PLACEHOLDER_VALUE_RE = re.compile(
+    r'(?i)(?:exampl|sample|dummy|changeme|your[_-]?|fixtures?|fake|placeholder|'
+    r'redacted|opaque|sentinel|hunter2|p4ss|s3cr3t|super[_-]?secret|override|'
+    r'012345|123456|abc123|123abc|def456|abcdef|abcdefgh|qwerty|'
+    r'(?<![a-z0-9])tests?(?![a-z0-9])|([a-z])\1{7,}|0{8,})'
+)
+PLACEHOLDER_CONTEXT_RE = re.compile(
+    r'(?i)(?:\b(?:examples?|samples?|dummy|changeme|your[_-]?|fixtures?|fake|'
+    r'placeholder|redacted|opaque|sentinel|mock(?:s|ed)?|tests?|e2e|'
+    r'override|hunter2|p4ss|super[_-]?secret)\b|'
+    r'012345|123456|abc123|123abc|def456|abcdef|abcdefgh|qwerty|'
+    r'([a-z])\1{7,}|0{8,})'
+)
+TEST_PATH_RE = re.compile(
+    r'(?i)(?:^|[/\\._-])(?:tests?|__tests__|specs?|fixtures?|mocks?|examples?|'
+    r'samples?|demos?|e2e|vendor|third[_-]?party|generated)(?:[/\\._-]|$)'
+)
+DOC_PATH_RE = re.compile(
+    r'(?i)(?:^|[/\\._-])(?:docs?|documentation|readme)(?:[/\\._-]|$)'
+)
+RULE_PATH_RE = re.compile(
+    r'(?i)(?:gitleaks(?:[-_.][^/]*)?\.(?:toml|ya?ml|json)|detect[-_]secrets|'
+    r'secrets\.baseline|secretlint|trufflehog|regexes?\.ya?ml|'
+    r'token_whitelist|allowlist)'
+)
+GOOGLE_CLIENT_PATH_RE = re.compile(
+    r'(?i)(?:google-services\.json|googleservice-info\.plist|firebase_options|'
+    r'AndroidManifest\.xml|Info\.plist|analytics(?:\.js)?|firebase|'
+    r'(?:^|/)res/values(?:/|$)|'
+    r'(?:^|/)(?:android|ios|flutter|react-native|electron|web|frontend|client|desktop)(?:/|$))'
+)
+GOOGLE_CLIENT_CONTEXT_RE = re.compile(
+    r'(?i)(?:FIREBASE_WEB_API_KEY|google-services|GoogleService-Info|'
+    r'mobilesdk_app_id|gcm_defaultSenderId|analytics\.js|gtag\()'
+)
+PEM_START_RE = re.compile(r'-----BEGIN (?:RSA |EC |OPENSSH |ENCRYPTED |DSA )?PRIVATE KEY-----')
+PEM_END_RE = re.compile(r'-----END (?:RSA |EC |OPENSSH |ENCRYPTED |DSA )?PRIVATE KEY-----')
+ASSIGNMENT_CATEGORIES = {"password assignment", "API key assignment", "secret assignment"}
 
 
 @dataclass(frozen=True)
@@ -84,6 +129,162 @@ class Detection:
     confidence: int
     label: str
     is_primary: bool = False
+
+
+def _valid_assignment_literal(value, quoted):
+    value = (value or "").strip()
+    if len(value) < 12 or PLACEHOLDER_VALUE_RE.search(value):
+        return False
+    if value.startswith(("$", "{", "<", ">", "[", "]", "&")):
+        return False
+    if re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', value):
+        if not quoted or value.isupper() or value.islower():
+            return False
+    classes = sum(bool(re.search(cls, value)) for cls in (r'[a-z]', r'[A-Z]', r'[0-9]', r'[^A-Za-z0-9]'))
+    if classes < 2 or len(set(value)) < 4:
+        return False
+    return True
+
+
+def _assignment_value(match, line):
+    value = None
+    quoted = False
+    for index, group in enumerate(match.groups()):
+        if group is not None:
+            value = group
+            quoted = index < 2
+            break
+    if value is None or not _valid_assignment_literal(value, quoted):
+        return None
+    if not quoted:
+        following = line[match.end():match.end() + 1]
+        if following and following not in " \t,;)]}\"'":
+            return None
+    return value.strip()
+
+
+def _match_value(match):
+    if match.lastindex:
+        for group in match.groups():
+            if group is not None:
+                return group
+    return match.group(0)
+
+
+def _has_complete_private_key(text, header=None):
+    decoded = text.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\r", "\n")
+    for start in PEM_START_RE.finditer(decoded):
+        if header is not None and start.group(0) != header:
+            continue
+        tail = decoded[start.end():start.end() + 16384]
+        end = PEM_END_RE.search(tail)
+        if not end:
+            continue
+        lines = [line.strip() for line in tail[:end.start()].splitlines() if line.strip()]
+        if not lines:
+            continue
+        total = 0
+        valid = True
+        for line in lines:
+            if line.startswith(("Proc-Type:", "DEK-Info:")):
+                continue
+            if re.fullmatch(r'[A-Za-z0-9+/=]+', line):
+                total += len(line)
+            else:
+                valid = False
+                break
+        if valid and total >= 40:
+            return True
+    return False
+
+
+def _valid_jwt(value):
+    parts = value.split(".")
+    if len(parts) != 3:
+        return False
+    try:
+        header = json.loads(base64.urlsafe_b64decode(parts[0] + "=" * (-len(parts[0]) % 4)))
+        payload = json.loads(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)))
+    except Exception:
+        return False
+    if not isinstance(header, dict) or not isinstance(payload, dict):
+        return False
+    algorithm = str(header.get("alg", "")).lower()
+    if not algorithm or algorithm == "none":
+        return False
+    if str(payload.get("sub", "")) == "1234567890" or payload.get("name") == "John Doe":
+        return False
+    if payload.get("iat") in (1516239022, 1516239022.0):
+        return False
+    if PLACEHOLDER_VALUE_RE.search(json.dumps(payload)):
+        return False
+    return True
+
+
+def _valid_database_url(value):
+    match = re.match(r'(?i)^[a-z][a-z0-9+.-]*://([^:]+):([^@]+)@([^/]+)$', value)
+    if not match:
+        return False
+    user, password, host = match.groups()
+    lowered = password.lower()
+    if any(token in (user + password) for token in ("${", "$", "<", ">", "{", "}")):
+        return False
+    if PLACEHOLDER_VALUE_RE.search(user) or PLACEHOLDER_VALUE_RE.search(password):
+        return False
+    if len(password) < 6 or lowered in {
+        "pass", "password", "secret", "s3cret", "test", "example",
+        "changeme", "dev", "admin", "root", "postgres", "mysql", "redis",
+    }:
+        return False
+    host_lower = host.lower()
+    if host_lower in {"host", "hostname", "localhost", "db", "database", "server", "example.com"}:
+        return False
+    if host_lower.startswith(("localhost", "127.0.0.1", "0.0.0.0", "example.", "db.example")):
+        return False
+    if "example" in host_lower and ".example" in host_lower:
+        return False
+    if user.lower() in {"user", "username", "your_user", "your-user"} and password.lower() in {"pass", "password"}:
+        return False
+    return True
+
+
+def _keyword_has_context(line):
+    stripped = line.lstrip()
+    if stripped.startswith(("#", "//", "*", "<!--", "-", "grep ", "rg ")):
+        return False
+    if re.search(r'\\[bBdDwWsS]|\[\^?[A-Za-z0-9]|regex|pattern', line, re.IGNORECASE):
+        return False
+    url_match = re.search(
+        r'\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis)://[^\s"\'`]+',
+        line, re.IGNORECASE,
+    )
+    if url_match and not _valid_database_url(url_match.group(0).rstrip('.,;)')):
+        return False
+    match = re.search(r'[:=]\s*["\']?([A-Za-z0-9_\-+/=!@%^~]{12,})', line)
+    if not match or PLACEHOLDER_VALUE_RE.search(match.group(1)):
+        return False
+    return True
+
+
+def _is_google_client_context(path_context, window):
+    normalized = (path_context or "").replace("\\", "/")
+    variants = (normalized, normalized.replace("--", "/"))
+    if any(GOOGLE_CLIENT_PATH_RE.search(item) for item in variants):
+        return True
+    return bool(GOOGLE_CLIENT_CONTEXT_RE.search(window))
+
+
+def mark_primary_detections(detections):
+    """Return detections with primary flag selected (password first, else first)."""
+    primary_index = None
+    for index, detection in enumerate(detections):
+        if detection.bucket == "passwords":
+            primary_index = index
+            break
+    if primary_index is None and detections:
+        primary_index = 0
+    return [replace(d, is_primary=(index == primary_index))
+            for index, d in enumerate(detections)]
 
 
 def score_detection(category, value, bucket):
@@ -216,7 +417,8 @@ PRECISE_PATTERNS = [
     ("JWT", re.compile(r'\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b')),
     ("Stripe live key", re.compile(r'\b(?:sk|rk)_live_[0-9A-Za-z]{20,}\b')),
     ("SendGrid key", re.compile(r'\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b')),
-    ("OpenAI key", re.compile(r'\bsk-(?!ant-)(?:proj-)?[A-Za-z0-9_-]{20,}\b')),
+    ("OpenAI key", re.compile(
+        r'\bsk-(?!ant-)(?:proj-[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{20,})\b')),
     ("Anthropic key", re.compile(r'\bsk-ant-[A-Za-z0-9_-]{20,}\b')),
     ("Discord webhook", re.compile(r'https://discord(?:app)?\.com/api/webhooks/\d+/[A-Za-z0-9_-]+')),
     ("Slack webhook", re.compile(r'https://hooks\.slack\.com/services/T[A-Z0-9]+/B[A-Z0-9]+/[A-Za-z0-9]+')),
@@ -235,9 +437,18 @@ PRECISE_PATTERNS = [
         r'backups?|dumps?|leaks?|employees?|orders?|transactions?|'
         r'contacts?)'
         r'\b', re.IGNORECASE)),
-    ("password assignment", re.compile(r'\b(?:passwd|password)\s*[:=]\s*([^\s,:;@]{12,})', re.IGNORECASE)),
-    ("API key assignment", re.compile(r'\bapi[_-]?key\s*[:=]\s*([^\s,:;@]{12,})', re.IGNORECASE)),
-    ("secret assignment", re.compile(r'\bsecret\s*[:=]\s*([^\s,:;@]{12,})', re.IGNORECASE)),
+    ("password assignment", re.compile(
+        r"""\b(?:passwd|password)\s*[:=]\s*(?:"([^"\r\n]{12,})"|'([^'\r\n]{12,})'|
+        ([A-Za-z0-9_\-+/=!@%^~]{12,}))""",
+        re.IGNORECASE | re.VERBOSE)),
+    ("API key assignment", re.compile(
+        r"""\bapi[_-]?key\s*[:=]\s*(?:"([^"\r\n]{12,})"|'([^'\r\n]{12,})'|
+        ([A-Za-z0-9_\-+/=!@%^~]{12,}))""",
+        re.IGNORECASE | re.VERBOSE)),
+    ("secret assignment", re.compile(
+        r"""\bsecret\s*[:=]\s*(?:"([^"\r\n]{12,})"|'([^'\r\n]{12,})'|
+        ([A-Za-z0-9_\-+/=!@%^~]{12,}))""",
+        re.IGNORECASE | re.VERBOSE)),
 ]
 
 
@@ -300,19 +511,19 @@ class ScavUtility:
             searchterms.add(tmpline)
         return searchterms
 
-    def _scan_content(self, content, search_terms):
-        """Return raw (category, value, bucket) matches for each line."""
+    def _scan_matches(self, content, search_terms):
+        """Return (category, value, bucket, line, line_index) matches per line."""
         matches = []
         seen = set()
 
-        def add(category, value, bucket):
+        def add(category, value, bucket, line, index):
             key = (category, value)
             if key not in seen:
                 seen.add(key)
-                matches.append((category, value, bucket))
+                matches.append((category, value, bucket, line, index))
 
-        for line in content:
-            line = line.strip()
+        for index, raw_line in enumerate(content):
+            line = raw_line.strip()
             if not line:
                 continue
 
@@ -326,13 +537,18 @@ class ScavUtility:
                     if (4 <= len(password) <= 40
                             and not password.startswith(("/", "~"))
                             and not lower_password.startswith(("http://", "https://"))):
-                        add("email:password", left + ":" + password, "passwords")
+                        add("email:password", left + ":" + password, "passwords", line, index)
 
             for name, pattern in PRECISE_PATTERNS:
                 m = pattern.search(line)
                 if m:
-                    value = m.group(1) if m.lastindex else m.group(0)
-                    add(name, value, "sensitive")
+                    if name in ASSIGNMENT_CATEGORIES:
+                        value = _assignment_value(m, line)
+                        if value is None:
+                            continue
+                    else:
+                        value = _match_value(m)
+                    add(name, value, "sensitive", line, index)
 
             for search_item in search_terms:
                 if search_item.startswith(REGEX_PREFIX):
@@ -342,26 +558,67 @@ class ScavUtility:
                     except re.error:
                         continue
                     if pattern.search(line):
-                        add("keyword", search_item, "sensitive")
+                        add("keyword", search_item, "sensitive", line, index)
                 elif search_item in line:
-                    add("keyword", search_item, "sensitive")
+                    add("keyword", search_item, "sensitive", line, index)
 
         return matches
 
-    def analyze_detections(self, content, search_terms):
-        """Return scored Detection objects, marking the primary match."""
-        matches = self._scan_content(content, search_terms)
-        primary_index = None
-        for index, (_category, _value, bucket) in enumerate(matches):
-            if bucket == "passwords":
-                primary_index = index
-                break
-        if primary_index is None and matches:
-            primary_index = 0
+    def _scan_content(self, content, search_terms):
+        """Return raw (category, value, bucket) matches for each line."""
+        return [(category, value, bucket)
+                for category, value, bucket, _line, _index in self._scan_matches(content, search_terms)]
+
+    def analyze_detections(self, content, search_terms, path_context="", strict_keywords=False, min_confidence=0):
+        """Return filtered, scored Detection objects, marking the primary match."""
+        lines = list(content)
+        text = "\n".join(lines)
+        raw_matches = self._scan_matches(lines, search_terms)
+
+        normalized = (path_context or "").replace("\\", "/")
+        path_variants = (normalized, normalized.replace("--", "/"))
+        path_is_test = any(TEST_PATH_RE.search(path) for path in path_variants if path)
+        path_is_docs = any(DOC_PATH_RE.search(path) for path in path_variants if path)
+        path_is_rules = any(RULE_PATH_RE.search(path) for path in path_variants if path)
+        complete_private_key_cache = {}
 
         results = []
-        for index, (category, value, bucket) in enumerate(matches):
+        for category, value, bucket, line, index in raw_matches:
+            if path_is_test or path_is_docs or path_is_rules:
+                continue
+            window = "\n".join(lines[max(0, index - 1):index + 2])
+
+            if category == "private key header":
+                if value not in complete_private_key_cache:
+                    complete_private_key_cache[value] = _has_complete_private_key(text, value)
+                if not complete_private_key_cache[value]:
+                    continue
+            elif category == "JWT":
+                if not _valid_jwt(value):
+                    continue
+            elif category == "database URL":
+                if not _valid_database_url(value):
+                    continue
+
+            if PLACEHOLDER_VALUE_RE.search(value):
+                continue
+            if PLACEHOLDER_CONTEXT_RE.search(window):
+                continue
+
+            if category == "keyword":
+                if strict_keywords and not _keyword_has_context(line):
+                    continue
+
             severity, confidence = score_detection(category, value, bucket)
+            if category == "keyword" and strict_keywords:
+                severity, confidence = "medium", 60
+            if _is_google_client_context(path_context, window) and (
+                    category == "Google API key" or value.lower().startswith("aiza")):
+                severity = "low"
+                confidence = min(confidence, 45)
+            if min_confidence and (confidence < min_confidence or severity == "low"):
+                continue
+
             results.append(Detection(
                 category=category,
                 value=value,
@@ -369,9 +626,10 @@ class ScavUtility:
                 severity=severity,
                 confidence=confidence,
                 label=detection_label(category, value),
-                is_primary=(index == primary_index),
+                is_primary=False,
             ))
-        return results
+
+        return mark_primary_detections(results)
 
     def archivepastes(self, directory):
         if not load_archive_enabled():
@@ -538,6 +796,13 @@ class DetectionStore:
         )
         self.conn.commit()
 
+    def delete_paste(self, source, paste_id):
+        self.conn.execute(
+            "DELETE FROM detections WHERE source = ? AND paste_id = ?",
+            (source, paste_id),
+        )
+        self.conn.commit()
+
     def recent(self, limit=10):
         rows = self.conn.execute(
             "SELECT detected_at, source, label, severity, confidence, paste_id "
@@ -670,6 +935,16 @@ def _normalize_primary(detections, kind, file_label):
     return [replace(detection, is_primary=False) for detection in detections] + [fallback]
 
 
+def _decode_sourcegraph_safe_id(safe_id):
+    if "-----blob--" in safe_id:
+        before, path = safe_id.split("-----blob--", 1)
+        if "@" in before:
+            repository, commit = before.rsplit("@", 1)
+            return (repository.replace("--", "/") + "@" + commit
+                    + "/-/blob/" + path.replace("--", "/"))
+    return safe_id.replace("--", "/")
+
+
 def _backfill_into(store, tools, search_terms, verbose=True):
     total = _count_detection_files()
     if verbose:
@@ -698,8 +973,20 @@ def _backfill_into(store, tools, search_terms, verbose=True):
                 processed += 1
                 try:
                     if kind == "passwords":
-                        paste_id = entry
                         file_label = "email:password"
+                        if source == "sourcegraph":
+                            paste_id = _decode_sourcegraph_safe_id(entry)
+                        else:
+                            paste_id = entry
+                    elif source == "sourcegraph":
+                        match = re.match(
+                            r'^(.+?)_([A-Za-z0-9.-]+\.[A-Za-z]{2,}--.*)$', entry
+                        )
+                        if match:
+                            file_label, safe_id = match.groups()
+                            paste_id = _decode_sourcegraph_safe_id(safe_id)
+                        else:
+                            file_label, paste_id = entry.rsplit("_", 1)
                     elif "_" in entry:
                         file_label, paste_id = entry.rsplit("_", 1)
                     else:
@@ -714,7 +1001,20 @@ def _backfill_into(store, tools, search_terms, verbose=True):
                         log("WARN", "failed to read " + filepath + ": " + str(e))
                         continue
 
-                    detections = tools.analyze_detections(content.splitlines(), search_terms)
+                    strict_source = source in KEYWORD_STRICT_SOURCES
+                    path_context = (paste_id if strict_source else "")
+                    detections = tools.analyze_detections(
+                        content.splitlines(),
+                        search_terms,
+                        path_context=path_context,
+                        strict_keywords=strict_source,
+                        min_confidence=MIN_CONFIDENCE_BY_SOURCE.get(source, 0),
+                    )
+                    if strict_source:
+                        store.delete_paste(source, paste_id)
+                    if strict_source and not detections:
+                        files_seen += 1
+                        continue
                     detections = _normalize_primary(detections, kind, file_label)
                     store.record_paste(source, paste_id, detections, detected_at)
                     files_seen += 1
@@ -790,11 +1090,22 @@ def mark_crawled(source_name):
         pass
 
 
-def save_paste(source_dir, paste_id, pastepath, content, search_terms):
+def save_paste(source_dir, paste_id, pastepath, content, search_terms,
+               path_context=None, detections=None):
     """Analyze content and save to appropriate dir. Returns hit count."""
     safe_id = paste_id.replace("/", "--")
     tools = ScavUtility()
-    detections = tools.analyze_detections(content.splitlines(), search_terms)
+    if path_context is None:
+        path_context = paste_id if source_dir in KEYWORD_STRICT_SOURCES else ""
+    if detections is None:
+        detections = tools.analyze_detections(
+            content.splitlines(),
+            search_terms,
+            path_context=path_context,
+            strict_keywords=source_dir in KEYWORD_STRICT_SOURCES,
+            min_confidence=MIN_CONFIDENCE_BY_SOURCE.get(source_dir, 0),
+        )
+    detections = list(detections)
     matches = [(d.category, d.value, d.bucket) for d in detections]
 
     for category, value, _ in matches:

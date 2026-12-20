@@ -28,6 +28,8 @@ SCRAPERS = [
      "Ideone.com recent codes scraper", "ideone"),
     ("s", "pastegg",          "scrapers/scraper_pastegg.py",          "s-pastegg",
      "paste.gg API scraper", "pastegg"),
+    ("q", "sourcegraph",      "scrapers/scraper_sourcegraph.py",     "s-sourcegraph",
+     "Sourcegraph public code search", "sourcegraph"),
 ]
 
 UTILITIES = [

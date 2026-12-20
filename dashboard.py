@@ -26,7 +26,7 @@ HOST = "127.0.0.1"
 YEAR_SECONDS = 365 * 86400
 CACHE_TTL = 15
 
-SOURCES = ["pastebin", "pastesio", "github", "dpaste", "pastecode", "gitlab", "ideone", "pastegg"]
+SOURCES = ["pastebin", "pastesio", "github", "dpaste", "pastecode", "gitlab", "ideone", "pastegg", "sourcegraph"]
 
 SOURCE_TAGS = {
     "pastebin": "PB",
@@ -37,6 +37,7 @@ SOURCE_TAGS = {
     "gitlab": "GL",
     "ideone": "ID",
     "pastegg": "PG",
+    "sourcegraph": "SG",
 }
 
 SOURCE_LABELS = {
@@ -48,6 +49,7 @@ SOURCE_LABELS = {
     "gitlab": "GitLab",
     "ideone": "Ideone",
     "pastegg": "paste.gg",
+    "sourcegraph": "Sourcegraph",
 }
 
 SOURCE_ORDER = {
@@ -59,6 +61,7 @@ SOURCE_ORDER = {
     "gitlab": 5,
     "ideone": 6,
     "pastegg": 7,
+    "sourcegraph": 8,
 }
 
 SOURCE_URLS = {
@@ -70,6 +73,7 @@ SOURCE_URLS = {
     "gitlab": "https://gitlab.com/-/snippets/",
     "ideone": "https://ideone.com/",
     "pastegg": "https://paste.gg/",
+    "sourcegraph": "https://sourcegraph.com/",
 }
 
 
@@ -77,6 +81,8 @@ def paste_url(source, paste_id):
     base = SOURCE_URLS.get(source)
     if not base or not paste_id:
         return ""
+    if source == "sourcegraph":
+        return base + quote(str(paste_id), safe="/@-._~")
     return base + quote(str(paste_id), safe="")
 
 SOURCE_PALETTE = (

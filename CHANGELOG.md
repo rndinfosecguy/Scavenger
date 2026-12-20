@@ -1,5 +1,23 @@
 # Changelog
 
+## 3.14.0 — 2026-12-20
+
+### Added
+- **Detection precision filters** — context-aware placeholder filtering (test/fixture/example/doc/rule paths, placeholder values and nearby markers), stricter assignment regexes, complete-PEM validation for private keys, JWT payload validation, database URL placeholder checks, tightened OpenAI key matching, and Google client-config key downgrade.
+- **Sourcegraph accuracy controls** — `configs/code_search.json` now has `exclude_files` path exclusions for queries; Sourcegraph applies strict keyword context, a minimum confidence gate (60) that skips low-confidence/placeholder hits while retaining raw files, and deduplicates repeated literal secret values across files via `seen_sourcegraph_values`.
+- **Backfill filtering** — Sourcegraph detection backfill applies the same strict filters and removes stale rows for rescanned Sourcegraph pastes.
+
+### Changed
+- **Sourcegraph keyword policy** — keyword-only matches require credential-shaped assignment context; bare terms in docs, commands, lists, and regex definitions are rejected.
+- **Assignment matching** — password/API key/secret assignment patterns now require literal/token-shaped values and ignore environment lookups, property access, function calls, and test sentinels.
+
+## 3.13.0 — 2026-12-19
+
+### Added
+- **Sourcegraph public code search scraper** — new `-q`/`--sourcegraph` source searches public code unauthenticated via the Sourcegraph streaming API, fetches small matching files (with snippet fallback), and stores detections under the new `sourcegraph` source.
+- **Code search config** — `configs/code_search.json` controls queries, per-query result caps, file-size limits, item/query/pass sleeps, and backoff. Defaults are intentionally slow (30-minute passes, serial requests) to stay friendly to unauthenticated rate limits.
+- **Source registration** — sourcegraph added to setup storage dirs, detection backfill, dashboard source stats, and clickable recent-detection links.
+
 ## 3.12.1 — 2026-12-19
 
 ### Changed
