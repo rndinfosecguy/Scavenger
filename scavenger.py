@@ -69,10 +69,12 @@ def _build_panel_lines():
         lines.append("  -" + flag + ", --" + name + "  " + _help_text(flag, EDITORS))
     lines.append("")
     lines.append("  CONTROL")
-    lines.append("  --status   show tmux and last-crawl state")
-    lines.append("  --stop     stop selected sessions (no flags = all)")
-    lines.append("  --restart  restart selected sessions (no flags = all)")
-    lines.append("  --version  print version")
+    lines.append("  --start-all  start all scrapers + dashboard")
+    lines.append("  --stop-all   stop all managed sessions")
+    lines.append("  --status     show tmux and last-crawl state")
+    lines.append("  --stop       stop selected sessions (no flags = all)")
+    lines.append("  --restart    restart selected sessions (no flags = all)")
+    lines.append("  --version    print version")
     lines.append("")
     lines.append("  python3 scavenger.py -a -t  (combine flags)")
     return lines
@@ -99,6 +101,10 @@ def _build_parser():
                             help=_help_text(flag, EDITORS) + " (cannot combine)",
                             action="store_true")
     control = parser.add_mutually_exclusive_group()
+    control.add_argument("--start-all", action="store_true",
+                         help="Start all scrapers + dashboard")
+    control.add_argument("--stop-all", action="store_true",
+                         help="Stop all managed sessions")
     control.add_argument("--status", action="store_true",
                          help="Show tmux session and last-crawl state")
     control.add_argument("--stop", action="store_true",
@@ -233,6 +239,23 @@ def _session_records():
     return records
 
 
+def _configured_users():
+    try:
+        with open("configs/users.txt") as f:
+            return [line.strip() for line in f if line.strip()]
+    except OSError:
+        return []
+
+
+def _all_start_records():
+    records = _session_records()
+    if _configured_users():
+        return records
+    from classes.utility import log
+    log("INFO", "pastebin-track skipped - no users configured in configs/users.txt")
+    return [record for record in records if record["name"] != "pastebin-track"]
+
+
 def _selected_sessions(args):
     records = _session_records()
     selected = [r for r in records if getattr(args, r["name"].replace("-", "_"))]
@@ -349,7 +372,9 @@ def main():
     any_scraper = any(scraper_flags)
     any_utility = any(utility_flags)
     any_editor = any(editor_flags)
-    operation = ("status" if args.status else
+    operation = ("start-all" if args.start_all else
+                 "stop-all" if args.stop_all else
+                 "status" if args.status else
                  "stop" if args.stop else
                  "restart" if args.restart else None)
 
@@ -373,11 +398,26 @@ def main():
                 log("ERROR", "-" + flag + "/--" + name + " cannot be used with other arguments")
         sys.exit(1)
 
+    if operation in ("start-all", "stop-all") and (any_scraper or any_utility):
+        from classes.utility import log
+        log("ERROR", "--" + operation + " cannot be combined with source flags")
+        sys.exit(1)
+
     if operation:
-        records = _selected_sessions(args)
+        if operation == "start-all":
+            ok = _start_sessions(_all_start_records())
+            sys.exit(0 if ok else 1)
+        if operation == "stop-all":
+            ok = _stop_sessions(_session_records())
+            sys.exit(0 if ok else 1)
         if operation == "status":
-            _show_status(records)
+            _show_status(_selected_sessions(args))
             return
+        if operation == "restart" and not (any_scraper or any_utility):
+            ok = _stop_sessions(_session_records())
+            ok = _start_sessions(_all_start_records()) and ok
+            sys.exit(0 if ok else 1)
+        records = _selected_sessions(args)
         ok = _stop_sessions(records)
         if operation == "restart":
             ok = _start_sessions(records) and ok

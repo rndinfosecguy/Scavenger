@@ -5,7 +5,7 @@
   <img src="scavenger_logo.png" alt="Scavenger logo">
 </picture>
 
-**v3.14.0** — [CHANGELOG](CHANGELOG.md)
+**v3.15.0** — [CHANGELOG](CHANGELOG.md)
 
 Multi-source OSINT credential-leak crawler for paste sites.
 
@@ -71,6 +71,14 @@ python3 scavenger.py -a -t
 
 Each flag launches a scraper in a detached tmux session. You can combine multiple flags.
 
+Start every scraper plus the dashboard:
+
+```console
+python3 scavenger.py --start-all
+```
+
+`pastebin-track` is included automatically only when `configs/users.txt` contains at least one non-empty username; otherwise it is skipped with a log message. Explicit `-t` still starts it.
+
 List sessions:
 ```console
 tmux ls
@@ -93,6 +101,8 @@ python3 scrapers/scraper_pastebin_archive.py
 Inspect, stop, or restart managed sessions without attaching:
 
 ```console
+python3 scavenger.py --start-all
+python3 scavenger.py --stop-all
 python3 scavenger.py --status
 python3 scavenger.py --status -a -t
 python3 scavenger.py --stop -a -t
@@ -100,7 +110,7 @@ python3 scavenger.py --restart -a
 python3 scavenger.py --version
 ```
 
-`--stop` and `--restart` with no source flags apply to every managed session. For the dashboard, `--status` also checks `https://127.0.0.1:8080/` over HTTPS and reports `unreachable` if the tmux session exists but the site does not respond.
+`--start-all` starts every scraper plus the dashboard; `--stop-all` stops every managed session. Neither can be combined with source flags. `--stop` and `--restart` with no source flags also apply to every managed session; bare `--restart` uses the same `configs/users.txt` check for `pastebin-track` as `--start-all`. For the dashboard, `--status` also checks `https://127.0.0.1:8080/` over HTTPS and reports `unreachable` if the tmux session exists but the site does not respond.
 
 ## Dashboard
 
@@ -113,7 +123,7 @@ HTTPS at `https://127.0.0.1:8080`, auto-refreshes every 60s.
 ## Config
 
 - `configs/searchterms.txt` — one substring per line; prefix a line with `re:` for a Python regex. Email:password detection is always on.
-- `configs/users.txt` — target usernames for pastebin (one per line).
+- `configs/users.txt` — target usernames for pastebin (one per line). If non-empty, `--start-all` and bare `--restart` include `pastebin-track` automatically.
 - `configs/pastesio.json` — pastes.io API key (optional) and tier (`"free"` or `"pro"`).
 - `configs/archive.json` — raw-paste archiving toggle: `enabled` (boolean).
 - `configs/code_search.json` — Sourcegraph public code search queries, `exclude_files` path filter, result/file limits, and pacing sleeps for the unauthenticated `-q` scraper (no API key).

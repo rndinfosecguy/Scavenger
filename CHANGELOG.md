@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.15.0 — 2026-12-20
+
+### Added
+- **Start all / stop all commands** — `--start-all` launches every scraper plus the dashboard; `--stop-all` stops every managed session. Neither can be combined with source flags.
+- **Conditional Pastebin user track** — `--start-all` and bare `--restart` include `pastebin-track` only when `configs/users.txt` has at least one non-empty username; otherwise they log a skip message. Explicit `-t` still starts it regardless.
+
 ## 3.14.0 — 2026-12-20
 
 ### Added
