@@ -1,0 +1,26 @@
+{
+  "repo_types": ["spaces", "datasets", "models"],
+  "repos_per_type": 60,
+  "repo_type_limits": {
+    "spaces": 50,
+    "datasets": 40,
+    "models": 30
+  },
+  "list_sorts": ["lastModified", "createdAt"],
+  "search_queries": [],
+  "tree_mode": "root_first",
+  "priority_dirs": ["app", "src", "scripts", "config", "configs", "notebooks"],
+  "max_tree_requests_per_repo": 3,
+  "max_files_per_repo": 40,
+  "max_files_per_pass": 100,
+  "max_requests_per_pass": 320,
+  "max_file_bytes": 262144,
+  "request_sleep": [1, 2],
+  "repo_sleep": [2, 4],
+  "pass_sleep": 1800,
+  "rate_limit_margin": 40,
+  "rate_limit_window_seconds": 300,
+  "rate_limit_window_max": 400,
+  "backoff_max": 3600,
+  "skip_lfs": true
+}

@@ -49,7 +49,7 @@ REGEX_PREFIX = "re:"
 
 DETECTION_DB = "logs/detections.db"
 DETECTION_BACKFILL_LOCK = "logs/.detections-backfill.lock"
-DETECTION_SOURCES = ["pastebin", "pastesio", "github", "dpaste", "pastecode", "gitlab", "ideone", "pastegg", "sourcegraph"]
+DETECTION_SOURCES = ["pastebin", "pastesio", "github", "dpaste", "pastecode", "gitlab", "ideone", "pastegg", "sourcegraph", "huggingface"]
 SEVERITY_RANK = {"high": 3, "medium": 2, "low": 1}
 DETECTION_PROFILES = {
     "private key header": ("high", 98),
@@ -77,8 +77,8 @@ PLACEHOLDER_MARKERS = (
     "example", "sample", "test", "dummy", "changeme", "your_", "fixture",
     "fake", "placeholder", "redacted", "opaque", "sentinel",
 )
-KEYWORD_STRICT_SOURCES = {"sourcegraph"}
-MIN_CONFIDENCE_BY_SOURCE = {"sourcegraph": 60}
+KEYWORD_STRICT_SOURCES = {"sourcegraph", "huggingface"}
+MIN_CONFIDENCE_BY_SOURCE = {"sourcegraph": 60, "huggingface": 60}
 
 PLACEHOLDER_VALUE_RE = re.compile(
     r'(?i)(?:exampl|sample|dummy|changeme|your[_-]?|fixtures?|fake|placeholder|'
@@ -945,6 +945,24 @@ def _decode_sourcegraph_safe_id(safe_id):
     return safe_id.replace("--", "/")
 
 
+def _split_huggingface_entry(entry):
+    labels = sorted(
+        (sanitize_filename(category) for category in DETECTION_PROFILES),
+        key=len, reverse=True,
+    )
+    for label in labels:
+        prefix = label + "_"
+        if entry.startswith(prefix) and "--blob--main--" in entry[len(prefix):]:
+            return label, entry[len(prefix):].replace("--", "/")
+    match = re.match(
+        r'^(keyword_.+?)_((?:(?:datasets|spaces)--)?[^/]+--[^/]+--blob--main--.*)$',
+        entry,
+    )
+    if match:
+        return match.group(1), match.group(2).replace("--", "/")
+    return entry.rsplit("_", 1)
+
+
 def _backfill_into(store, tools, search_terms, verbose=True):
     total = _count_detection_files()
     if verbose:
@@ -976,6 +994,8 @@ def _backfill_into(store, tools, search_terms, verbose=True):
                         file_label = "email:password"
                         if source == "sourcegraph":
                             paste_id = _decode_sourcegraph_safe_id(entry)
+                        elif source == "huggingface":
+                            paste_id = entry.replace("--", "/")
                         else:
                             paste_id = entry
                     elif source == "sourcegraph":
@@ -987,6 +1007,8 @@ def _backfill_into(store, tools, search_terms, verbose=True):
                             paste_id = _decode_sourcegraph_safe_id(safe_id)
                         else:
                             file_label, paste_id = entry.rsplit("_", 1)
+                    elif source == "huggingface":
+                        file_label, paste_id = _split_huggingface_entry(entry)
                     elif "_" in entry:
                         file_label, paste_id = entry.rsplit("_", 1)
                     else:

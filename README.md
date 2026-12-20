@@ -5,7 +5,7 @@
   <img src="scavenger_logo.png" alt="Scavenger logo">
 </picture>
 
-**v3.15.0** — [CHANGELOG](CHANGELOG.md)
+**v3.17.0** — [CHANGELOG](CHANGELOG.md)
 
 Multi-source OSINT credential-leak crawler for paste sites.
 
@@ -38,6 +38,7 @@ Want to analyze collected pastes or a lot of other plaintext files? Use my proje
 | Ideone.com | polls `https://ideone.com/recent` | `-i` |
 | paste.gg | polls `https://api.paste.gg/v1/pastes` | `-s` |
 | Sourcegraph | queries public code via the streaming search API (unauthenticated) | `-q` |
+| Hugging Face | polls recent public models, datasets, and Spaces (unauthenticated) | `-H` |
 
 Additional: `-D` for the web dashboard, `-e`/`-u` to edit search terms/users.
 
@@ -127,6 +128,7 @@ HTTPS at `https://127.0.0.1:8080`, auto-refreshes every 60s.
 - `configs/pastesio.json` — pastes.io API key (optional) and tier (`"free"` or `"pro"`).
 - `configs/archive.json` — raw-paste archiving toggle: `enabled` (boolean).
 - `configs/code_search.json` — Sourcegraph public code search queries, `exclude_files` path filter, result/file limits, and pacing sleeps for the unauthenticated `-q` scraper (no API key).
+- `configs/huggingface.json` — Hugging Face public repo types/limits, `list_sorts` discovery with cursor rotation, `search_queries`, root-first tree `priority_dirs`, file-size cap, request/rate-limit controls, and pacing sleeps for the unauthenticated `-H` scraper (no API key).
 
 ## Collected Pastes
 

@@ -1,5 +1,25 @@
 # Changelog
 
+## 3.17.0 — 2026-12-20
+
+### Changed
+- **Hugging Face discovery yield** — repo types now default to `spaces`, `datasets`, `models` with per-type caps; polls both `lastModified` and `createdAt` with cursor rotation (`huggingface_cursors`), optional `search_queries`, and priority discovery for higher-yield repos.
+- **Root-first tree scanning** — non-recursive root tree first, then targeted `priority_dirs` (bounded by `max_tree_requests_per_repo`), avoiding directory-heavy recursive scans; recursive mode remains available.
+- **File selection** — skips low-signal generated tokenizer/model metadata, expands eligible code/config/HTML/IaC extensions and credential filenames, and prioritizes secret-like names/notebooks/scripts. Keeps 256 KiB file cap, 100 files/pass, and 30-minute pass sleep.
+- **Rate limiting** — added local sliding-window request limiter, `ratelimit-policy` parsing, configurable safety margin (default 40), hard per-pass request budget (default 320), and clean pass stop without advancing unprocessed state.
+- **Observability** — per-pass stats log now reports per-repo-type listed/unchanged/blocked/tree/eligible/fetched/skipped/detection/dedup/hit counts plus requests used and remaining quota.
+
+## 3.16.0 — 2026-12-20
+
+### Added
+- **Hugging Face public repos scraper** — new unauthenticated `-H`/`--huggingface` source polls recently updated public models, datasets, and Spaces, reads recursive trees, and fetches small text/code/config/notebook files (with `.ipynb` cell extraction) under tight size/binary/LFS caps.
+- **Rate-limit-aware crawling** — serial requests with configurable delays, per-pass repo/file caps, `ratelimit` header handling, `Retry-After` support, exponential backoff, and skip tracking for private/gated/blocked repos.
+- **Hugging Face state** — `huggingface_repos`, `huggingface_files`, and `seen_huggingface_values` state in `logs/tracker.db` to skip unchanged repos/files, handle updated file versions, and deduplicate repeated literal detections.
+- **Config** — `configs/huggingface.json` with no credential fields.
+
+### Changed
+- Registered `huggingface` in the control script, setup dirs, detection backfill, dashboard source maps/links, and placeholder storage dirs. Detection applies the shared strict keyword/confidence gate (60) and precision filters.
+
 ## 3.15.0 — 2026-12-20
 
 ### Added

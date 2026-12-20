@@ -26,7 +26,7 @@ HOST = "127.0.0.1"
 YEAR_SECONDS = 365 * 86400
 CACHE_TTL = 15
 
-SOURCES = ["pastebin", "pastesio", "github", "dpaste", "pastecode", "gitlab", "ideone", "pastegg", "sourcegraph"]
+SOURCES = ["pastebin", "pastesio", "github", "dpaste", "pastecode", "gitlab", "ideone", "pastegg", "sourcegraph", "huggingface"]
 
 SOURCE_TAGS = {
     "pastebin": "PB",
@@ -38,6 +38,7 @@ SOURCE_TAGS = {
     "ideone": "ID",
     "pastegg": "PG",
     "sourcegraph": "SG",
+    "huggingface": "HF",
 }
 
 SOURCE_LABELS = {
@@ -50,6 +51,7 @@ SOURCE_LABELS = {
     "ideone": "Ideone",
     "pastegg": "paste.gg",
     "sourcegraph": "Sourcegraph",
+    "huggingface": "Hugging Face",
 }
 
 SOURCE_ORDER = {
@@ -62,6 +64,7 @@ SOURCE_ORDER = {
     "ideone": 6,
     "pastegg": 7,
     "sourcegraph": 8,
+    "huggingface": 9,
 }
 
 SOURCE_URLS = {
@@ -74,6 +77,7 @@ SOURCE_URLS = {
     "ideone": "https://ideone.com/",
     "pastegg": "https://paste.gg/",
     "sourcegraph": "https://sourcegraph.com/",
+    "huggingface": "https://huggingface.co/",
 }
 
 
@@ -81,7 +85,7 @@ def paste_url(source, paste_id):
     base = SOURCE_URLS.get(source)
     if not base or not paste_id:
         return ""
-    if source == "sourcegraph":
+    if source in ("sourcegraph", "huggingface"):
         return base + quote(str(paste_id), safe="/@-._~")
     return base + quote(str(paste_id), safe="")
 

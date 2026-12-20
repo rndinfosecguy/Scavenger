@@ -30,6 +30,8 @@ SCRAPERS = [
      "paste.gg API scraper", "pastegg"),
     ("q", "sourcegraph",      "scrapers/scraper_sourcegraph.py",     "s-sourcegraph",
      "Sourcegraph public code search", "sourcegraph"),
+    ("H", "huggingface",      "scrapers/scraper_huggingface.py",     "s-huggingface",
+     "Hugging Face public repos", "huggingface"),
 ]
 
 UTILITIES = [
