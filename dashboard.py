@@ -17,6 +17,9 @@ from classes.utility import (
     ARCHIVE_THRESHOLD,
     DETECTION_DB,
     DetectionStore,
+    _decode_sourcegraph_safe_id,
+    _split_github_activity_entry,
+    _split_huggingface_entry,
     ensure_detection_backfill,
     log as utility_log,
 )
@@ -26,7 +29,7 @@ HOST = "127.0.0.1"
 YEAR_SECONDS = 365 * 86400
 CACHE_TTL = 15
 
-SOURCES = ["pastebin", "pastesio", "github", "dpaste", "pastecode", "gitlab", "ideone", "pastegg", "sourcegraph", "huggingface"]
+SOURCES = ["pastebin", "pastesio", "github", "dpaste", "pastecode", "gitlab", "ideone", "pastegg", "sourcegraph", "huggingface", "github_activity"]
 
 SOURCE_TAGS = {
     "pastebin": "PB",
@@ -39,12 +42,13 @@ SOURCE_TAGS = {
     "pastegg": "PG",
     "sourcegraph": "SG",
     "huggingface": "HF",
+    "github_activity": "GA",
 }
 
 SOURCE_LABELS = {
     "pastebin": "Pastebin",
     "pastesio": "Pastes.io",
-    "github": "GitHub",
+    "github": "GitHub Gists",
     "dpaste": "Dpaste",
     "pastecode": "PasteCode",
     "gitlab": "GitLab",
@@ -52,19 +56,21 @@ SOURCE_LABELS = {
     "pastegg": "paste.gg",
     "sourcegraph": "Sourcegraph",
     "huggingface": "Hugging Face",
+    "github_activity": "GitHub Activity",
 }
 
 SOURCE_ORDER = {
     "pastebin": 0,
     "pastesio": 1,
     "github": 2,
-    "dpaste": 3,
-    "pastecode": 4,
-    "gitlab": 5,
-    "ideone": 6,
-    "pastegg": 7,
-    "sourcegraph": 8,
-    "huggingface": 9,
+    "github_activity": 3,
+    "dpaste": 4,
+    "pastecode": 5,
+    "gitlab": 6,
+    "ideone": 7,
+    "pastegg": 8,
+    "sourcegraph": 9,
+    "huggingface": 10,
 }
 
 SOURCE_URLS = {
@@ -78,6 +84,7 @@ SOURCE_URLS = {
     "pastegg": "https://paste.gg/",
     "sourcegraph": "https://sourcegraph.com/",
     "huggingface": "https://huggingface.co/",
+    "github_activity": "https://github.com/",
 }
 
 
@@ -85,7 +92,7 @@ def paste_url(source, paste_id):
     base = SOURCE_URLS.get(source)
     if not base or not paste_id:
         return ""
-    if source in ("sourcegraph", "huggingface"):
+    if source in ("sourcegraph", "huggingface", "github_activity"):
         return base + quote(str(paste_id), safe="/@-._~")
     return base + quote(str(paste_id), safe="")
 
@@ -235,8 +242,25 @@ def _scan_detections():
                     if fixed_label:
                         label = fixed_label
                         paste_id = f
+                        if source == "sourcegraph":
+                            paste_id = _decode_sourcegraph_safe_id(f)
+                        elif source in ("huggingface", "github_activity"):
+                            paste_id = f.replace("--", "/")
                     else:
-                        if "_" in f:
+                        if source == "sourcegraph":
+                            match = re.match(
+                                r'^(.+?)_([A-Za-z0-9.-]+\.[A-Za-z]{2,}--.*)$', f
+                            )
+                            if match:
+                                label, safe_id = match.groups()
+                                paste_id = _decode_sourcegraph_safe_id(safe_id)
+                            else:
+                                label, paste_id = f.rsplit("_", 1)
+                        elif source == "huggingface":
+                            label, paste_id = _split_huggingface_entry(f)
+                        elif source == "github_activity":
+                            label, paste_id = _split_github_activity_entry(f)
+                        elif "_" in f:
                             label, paste_id = f.rsplit("_", 1)
                         else:
                             label = f

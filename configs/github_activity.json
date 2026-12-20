@@ -1,0 +1,24 @@
+{
+  "token": "",
+  "max_events": 100,
+  "max_event_pages": 1,
+  "max_commits_per_push": 2,
+  "max_commits_per_pass": 10,
+  "max_files_per_commit": 20,
+  "search_queries": [
+    "\"AKIA\" in:body",
+    "\"BEGIN PRIVATE KEY\" in:body",
+    "\"ghp_\" in:body,comments",
+    "\"sk_live_\" in:body,comments"
+  ],
+  "max_results_per_query": 5,
+  "include_comments": true,
+  "code_search_queries": [],
+  "max_requests_per_pass": 25,
+  "max_file_bytes": 262144,
+  "request_sleep": [2, 4],
+  "search_sleep": [7, 12],
+  "pass_sleep": 1800,
+  "rate_limit_margin": 3,
+  "backoff_max": 3600
+}

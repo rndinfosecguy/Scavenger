@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.18.0 — 2026-12-20
+
+### Added
+- **GitHub activity scraper** — new `-G`/`--github-activity` source polls public GitHub Events (`PushEvent`) and fetches commit patches, searches public issues/PRs (with optional comment fetches), and supports optional token-gated code search. Separate source ID `github_activity` distinguishes it from the existing HTML gist crawler (`github`, now labeled GitHub Gists).
+- **GitHub activity config** — `configs/github_activity.json` with optional empty `token`, event/search limits, search pacing, per-pass request budget, and rate-limit margin; anonymous mode logs a clear notice and skips code search queries.
+- **Dashboard/backfill registration** — `github_activity` source maps/links (`GA`, GitHub Activity, clickable github.com paths), backfill parsing, placeholder dirs, and trigger-able via `--start-all`.
+
+### Changed
+- **Dashboard labels** — existing `github` gist source display label is now `GitHub Gists`; source ID/data paths remain unchanged.
+
 ## 3.17.0 — 2026-12-20
 
 ### Changed

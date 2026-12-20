@@ -32,6 +32,8 @@ SCRAPERS = [
      "Sourcegraph public code search", "sourcegraph"),
     ("H", "huggingface",      "scrapers/scraper_huggingface.py",     "s-huggingface",
      "Hugging Face public repos", "huggingface"),
+    ("G", "github-activity",  "scrapers/scraper_github_activity.py", "s-github-activity",
+     "GitHub public activity (API)", "github_activity"),
 ]
 
 UTILITIES = [
