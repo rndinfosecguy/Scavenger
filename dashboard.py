@@ -11,7 +11,7 @@ import subprocess
 import sys
 import threading
 import time
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from classes.utility import (
     ARCHIVE_THRESHOLD,
@@ -377,6 +377,45 @@ def _collect_stats():
 
 def collect_stats():
     return _cached("stats", _collect_stats)
+
+
+def collect_activity():
+    """Return daily primary detection counts for the last 30 UTC days."""
+    days = 30
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    start_date = today - datetime.timedelta(days=days - 1)
+    end_date = today + datetime.timedelta(days=1)
+    start_ts = datetime.datetime.combine(
+        start_date, datetime.time.min, tzinfo=datetime.timezone.utc
+    ).timestamp()
+    end_ts = datetime.datetime.combine(
+        end_date, datetime.time.min, tzinfo=datetime.timezone.utc
+    ).timestamp()
+    dates = [(start_date + datetime.timedelta(days=i)).isoformat() for i in range(days)]
+    counts = {date: 0 for date in dates}
+    if os.path.exists(DETECTION_DB):
+        try:
+            conn = sqlite3.connect(DETECTION_DB)
+            try:
+                rows = conn.execute(
+                    "SELECT date(detected_at, 'unixepoch'), COUNT(*) FROM detections "
+                    "WHERE is_primary = 1 AND detected_at >= ? AND detected_at < ? "
+                    "GROUP BY 1",
+                    (start_ts, end_ts),
+                ).fetchall()
+            finally:
+                conn.close()
+            for day, count in rows:
+                if day in counts:
+                    counts[day] = int(count)
+        except Exception:
+            pass
+    return {
+        "metric": "primary_detections_per_day",
+        "days": days,
+        "updated_at": int(time.time()),
+        "buckets": [{"date": date, "count": counts[date]} for date in dates],
+    }
 
 
 def build_page():
@@ -1104,6 +1143,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(page.encode("utf-8"))
         elif self.path == "/api/stats":
             self._serve_stats()
+        elif self.path.startswith("/api/activity"):
+            parsed = urlsplit(self.path)
+            if parsed.path == "/api/activity":
+                self._serve_activity()
+            else:
+                self.send_response(404)
+                self.end_headers()
         elif self.path.startswith("/scavenger_logo."):
             # Serve the logo from a fixed path - no user input involved
             logo = "scavenger_logo.png"
@@ -1126,6 +1172,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         ts = datetime.datetime.now().strftime("%H:%M:%S")
         print(ts + " " + fmt % args)
+
+    def _serve_activity(self):
+        """Serve daily primary-detection counts without secret values or contents."""
+        self._send_activity_json(200, collect_activity())
+
+    def _send_activity_json(self, status, payload):
+        import json
+        data = json.dumps(payload)
+        encoded = data.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Connection", "close")
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Content-Length", str(len(encoded)))
+        self.end_headers()
+        self.wfile.write(encoded)
 
     def _serve_stats(self):
         """Serve /api/stats as JSON for the live-update script."""

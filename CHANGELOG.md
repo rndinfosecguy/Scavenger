@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.19.0 — 2026-12-21
+
+### Added
+- **Dashboard activity API** — `GET /api/activity` returns daily `primary_detections_per_day` buckets for the last 30 UTC days from `logs/detections.db` (missing days filled with `0`, aggregate date/count only, no secret values or paste contents).
+
 ## 3.18.1 — 2026-12-21
 
 ### Fixed
