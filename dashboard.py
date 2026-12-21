@@ -440,7 +440,7 @@ def build_page():
             recent_html += (
                 row_open
                 + '<span class="recent-time">' + ts + '</span>'
-                + '<span class="recent-source"><span class="src-mark src-mark-sm" style="--source-color: ' + SOURCE_COLORS.get(source, "var(--muted)") + '">' + SOURCE_TAGS.get(source, "?") + '</span>' + SOURCE_LABELS.get(source, source) + '</span>'
+                + '<span class="recent-source"><span class="src-mark src-mark-sm" style="--source-color: ' + SOURCE_COLORS.get(source, "var(--muted)") + '">' + SOURCE_TAGS.get(source, "?") + '</span><span class="recent-source-name">' + SOURCE_LABELS.get(source, source) + '</span></span>'
                 + severity_html
                 + '<span class="recent-label">' + label + '</span>'
                 + row_close
@@ -846,10 +846,17 @@ def build_page():
     display: flex;
     align-items: center;
     gap: .4rem;
+    min-width: 0;
     color: var(--muted);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .recent-source-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .recent-label {
     color: var(--ink-bright);
@@ -858,7 +865,7 @@ def build_page():
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .src-mark-sm { width: 1.25rem; height: 1.25rem; font-size: .42rem; }
+  .src-mark-sm { flex: 0 0 1.25rem; width: 1.25rem; height: 1.25rem; font-size: .42rem; }
 
   /* ===== FOOTER ===== */
   .footer {
@@ -1059,7 +1066,7 @@ var sev='<span class="recent-severity"></span>';
 if(r.severity){sev='<span class="recent-severity sev-'+String(r.severity).toLowerCase()+'">'+String(r.severity).toUpperCase()+' '+r.confidence+'</span>';}
 var rowOpen=r.url?'<a class="recent-row" href="'+r.url+'" target="_blank" rel="noopener noreferrer">':'<div class="recent-row">';
 var rowClose=r.url?'</a>':'</div>';
-h+=rowOpen+'<span class="recent-time">'+t+'</span><span class="recent-source">'+mark+(D[r.source]||r.source)+'</span>'+sev+'<span class="recent-label">'+r.label+'</span>'+rowClose;
+h+=rowOpen+'<span class="recent-time">'+t+'</span><span class="recent-source">'+mark+'<span class="recent-source-name">'+(D[r.source]||r.source)+'</span></span>'+sev+'<span class="recent-label">'+r.label+'</span>'+rowClose;
 }
 rb.innerHTML=h;
 }else{

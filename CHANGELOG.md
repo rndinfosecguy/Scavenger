@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.18.1 — 2026-12-21
+
+### Fixed
+- **Dashboard recent-detection links** — filesystem-fallback ID decoding now restores Sourcegraph, Hugging Face, and GitHub Activity IDs so links work before detection DB backfill is ready; mirrored in dashboard_safe label decoding.
+- **Dashboard source ordering** — moved GitHub Activity directly below GitHub Gists.
+- **Recent-detection source badges** — fixed tag badge shrinking for long source names and added ellipsis cutoff for source labels, preserving identical badge sizes.
+
 ## 3.18.0 — 2026-12-20
 
 ### Added
