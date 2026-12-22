@@ -6,6 +6,9 @@
 - **Dashboard output escaping** — HTML-escaped detection labels, source labels, severity values, and version output in server-rendered markup and JavaScript live updates to prevent stored HTML/script injection.
 - **HTTP security headers** — added Content-Security-Policy, X-Content-Type-Options, X-Frame-Options, Referrer-Policy, and Permissions-Policy to dashboard responses; switched dashboard HTML and JSON API responses to `Cache-Control: no-store`.
 
+### Changed
+- **Dashboard version display removed** — removed the header version badge and footer version number from the dashboard UI; release metadata remains in `VERSION` and `scavenger.py --version`.
+
 ## 3.20.0 — 2026-12-22
 
 ### Added

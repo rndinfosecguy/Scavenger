@@ -169,14 +169,6 @@ def _cached(key, builder, ttl=None):
     return value
 
 
-def _read_version():
-    try:
-        with open("VERSION") as f:
-            return f.read().strip()
-    except OSError:
-        return ""
-
-
 def count_files(path):
     try:
         return len([f for f in os.listdir(path) if os.path.isfile(os.path.join(path, f))])
@@ -659,11 +651,6 @@ def _activity_range_buttons(activity):
 
 def build_page():
     rows, totals, pio = collect_stats()
-    version = _read_version()
-    version_esc = html.escape(version, quote=True)
-    version_badge = ('<span class="version-badge">v' + version_esc + '</span>') if version else ''
-    version_footer = ('v' + version_esc) if version else ''
-    footer_version_html = ('    <span>' + version_footer + '</span>\n') if version_footer else ''
 
     def fm(v):
         return f"{v:,}"
@@ -955,18 +942,6 @@ def build_page():
     width: 1px;
     height: .85rem;
     background: var(--line-strong);
-  }
-  .version-badge {
-    display: inline-flex;
-    align-items: center;
-    padding: 2px 6px;
-    border: 1px solid var(--line-strong);
-    border-radius: 4px;
-    background: var(--panel-2);
-    color: var(--muted);
-    font-size: var(--text-xs);
-    line-height: 1.35;
-    font-variant-numeric: tabular-nums;
   }
   .last-sync { color: var(--muted); }
   .live-status {
@@ -1641,7 +1616,6 @@ def build_page():
     text-transform: uppercase;
     color: var(--dim);
   }
-  .footer span + span { color: var(--muted); }
 
   /* ===== RESPONSIVE ===== */
   @media (max-width: 1024px) {
@@ -1827,7 +1801,6 @@ def build_page():
         <span class="last-sync" id="last-sync">last sync</span>
       </span>
       <button type="button" class="pause-btn" id="pause-updates" aria-pressed="false" aria-label="Pause updates" title="Pause updates">Pause</button>
-      """ + version_badge + """
     </div>
   </header>
 
@@ -1871,7 +1844,7 @@ def build_page():
 
   <footer class="footer">
     <span>Scavenger</span>
-""" + footer_version_html + """  </footer>
+  </footer>
 </div>
 <script>
 var c=function(x){return x.toLocaleString('en')};
