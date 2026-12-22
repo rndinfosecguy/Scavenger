@@ -660,8 +660,9 @@ def _activity_range_buttons(activity):
 def build_page():
     rows, totals, pio = collect_stats()
     version = _read_version()
-    version_badge = ('<span class="version-badge">v' + version + '</span>') if version else ''
-    version_footer = ('v' + version) if version else ''
+    version_esc = html.escape(version, quote=True)
+    version_badge = ('<span class="version-badge">v' + version_esc + '</span>') if version else ''
+    version_footer = ('v' + version_esc) if version else ''
     footer_version_html = ('    <span>' + version_footer + '</span>\n') if version_footer else ''
 
     def fm(v):
@@ -690,7 +691,7 @@ def build_page():
             top_html += (
                 '<div class="' + row_class + '">'
                 + '<span class="top-rank">' + str(rank).zfill(2) + '</span>'
-                + '<span class="top-label" title="' + label + '">' + label + '</span>'
+                + '<span class="top-label" title="' + html.escape(str(label), quote=True) + '">' + html.escape(str(label)) + '</span>'
                 + '<span class="top-count">' + fm(count) + '</span>'
                 + share_html
                 + '<span class="top-bar"><span class="top-fill" style="width: ' + str(bar_pct) + '%;"></span></span>'
@@ -720,8 +721,9 @@ def build_page():
             score_parts = []
             if severity:
                 score_parts.append(
-                    '<span class="recent-severity sev-' + str(severity).lower()
-                    + '">' + str(severity).upper() + '</span>'
+                    '<span class="recent-severity sev-'
+                    + html.escape(str(severity).lower(), quote=True) + '">'
+                    + html.escape(str(severity).upper()) + '</span>'
                 )
             severity_html = '<span class="recent-score">' + ''.join(score_parts) + '</span>'
             link = paste_url(source, paste_id)
@@ -735,8 +737,8 @@ def build_page():
             recent_html += (
                 row_open
                 + '<span class="recent-time">' + ts + '</span>'
-                + '<span class="recent-label" title="' + label + '">' + label + '</span>'
-                + '<span class="recent-source"><span class="src-mark src-mark-sm" style="--source-color: ' + SOURCE_COLORS.get(source, "var(--muted)") + '">' + SOURCE_TAGS.get(source, "?") + '</span><span class="recent-source-name">' + SOURCE_LABELS.get(source, source) + '</span></span>'
+                + '<span class="recent-label" title="' + html.escape(str(label), quote=True) + '">' + html.escape(str(label)) + '</span>'
+                + '<span class="recent-source"><span class="src-mark src-mark-sm" style="--source-color: ' + SOURCE_COLORS.get(source, "var(--muted)") + '">' + SOURCE_TAGS.get(source, "?") + '</span><span class="recent-source-name">' + html.escape(str(SOURCE_LABELS.get(source, source)), quote=True) + '</span></span>'
                 + severity_html
                 + row_close
             )
@@ -795,10 +797,10 @@ def build_page():
                      + ">[" + fm(pio) + " tries]</span>")
         sources_rows += (
             "<div class=\"src-row" + row_class + "\" data-source=\"" + name
-            + "\" data-source-label=\"" + label + "\" data-status=\"" + status
+            + "\" data-source-label=\"" + html.escape(str(label), quote=True) + "\" data-status=\"" + status
             + "\" style=\"--source-color: " + SOURCE_COLORS.get(name, "var(--muted)") + "\">"
             + "<span class=\"src-cell src-cell-icon\"><span class=\"src-mark\">" + SOURCE_TAGS[name] + "</span></span>"
-            + "<span class=\"src-cell src-cell-name\">" + label + tries + "</span>"
+            + "<span class=\"src-cell src-cell-name\">" + html.escape(str(label)) + tries + "</span>"
             + "<span class=\"src-stats\">"
             + "<span class=\"src-cell src-cell-num raw" + (" is-zero" if raw == 0 else "") + "\" data-field=\"raw\" data-label=\"Processed\">" + fm(raw) + "</span>"
             + "<span class=\"src-cell src-cell-num pw" + (" is-zero" if pw == 0 else "") + "\" data-field=\"pw\" data-label=\"Password files\">" + fm(pw) + "</span>"
@@ -1874,6 +1876,7 @@ def build_page():
 <script>
 var c=function(x){return x.toLocaleString('en')};
 function setField(row,name,value){var el=row.querySelector('[data-field="'+name+'"]');if(el&&el.textContent!==value)el.textContent=value;}
+function esc(value){return String(value==null?'':value).replace(/[&<>"']/g,function(ch){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch];});}
 function setSourceNum(row,name,value){var el=row.querySelector('[data-field="'+name+'"]');if(!el)return;var text=c(value);if(el.textContent!==text)el.textContent=text;el.classList.toggle('is-zero',Number(value)===0);}
 var updatesPaused=false;
 var refreshTimer=null;
@@ -2427,7 +2430,7 @@ var shareText=(share>0&&share<0.1)?'<0.1%':share.toFixed(1)+'%';
 shareHtml='<span class="top-share" title="'+c(top[j].count)+' of '+c(total)+' primary detections">'+shareText+'</span>';
 cls+=' has-share';
 }
-h+='<div class="'+cls+'"><span class="top-rank">'+rank+'</span><span class="top-label" title="'+top[j].label+'">'+top[j].label+'</span><span class="top-count">'+c(top[j].count)+'</span>'+shareHtml+'<span class="top-bar"><span class="top-fill" style="width: '+pct+'%;"></span></span></div>';
+h+='<div class="'+cls+'"><span class="top-rank">'+rank+'</span><span class="top-label" title="'+esc(top[j].label)+'">'+esc(top[j].label)+'</span><span class="top-count">'+c(top[j].count)+'</span>'+shareHtml+'<span class="top-bar"><span class="top-fill" style="width: '+pct+'%;"></span></span></div>';
 }
 if(h!==lastTopHtml){tb.innerHTML=h;lastTopHtml=h;}
 }
@@ -2526,16 +2529,16 @@ var recentBaseline=recentBaselineReady;
 for(var j=0;j<recent.length;j++){
 var r=recent[j],a=Date.now()/1e3-r.ts;
 var t=a<60?'just now':a<3600?Math.floor(a/60)+'m ago':a<86400?Math.floor(a/3600)+'h ago':a<31536000?Math.floor(a/86400)+'d ago':Math.floor(a/31536000)+'y ago';
-var mark=I[r.source]?'<span class="src-mark src-mark-sm" style="--source-color:'+(C[r.source]||'var(--muted)')+'">'+I[r.source]+'</span>':'';
+var mark=I[r.source]?'<span class="src-mark src-mark-sm" style="--source-color:'+esc(C[r.source]||'var(--muted)')+'">'+esc(I[r.source])+'</span>':'';
 var sev='<span class="recent-score"></span>';
-if(r.severity){sev='<span class="recent-score"><span class="recent-severity sev-'+String(r.severity).toLowerCase()+'">'+String(r.severity).toUpperCase()+'</span></span>';}
+if(r.severity){sev='<span class="recent-score"><span class="recent-severity sev-'+esc(String(r.severity).toLowerCase())+'">'+esc(String(r.severity).toUpperCase())+'</span></span>';}
 var rowKey=String(r.ts)+'|'+String(r.source)+'|'+String(r.label)+'|'+String(r.severity||'')+'|'+String(r.url||'');
 recentKeys[rowKey]=true;
 var isNew=recentBaseline&&!recentSeenKeys[rowKey]&&!suppressNextUpdateAnimations;
 var rowClass='recent-row'+(isNew?' is-new':'');
-var rowOpen=r.url?'<a class="'+rowClass+'" href="'+r.url+'" target="_blank" rel="noopener noreferrer">':'<div class="'+rowClass+'">';
+var rowOpen=r.url?'<a class="'+rowClass+'" href="'+esc(r.url)+'" target="_blank" rel="noopener noreferrer">':'<div class="'+rowClass+'">';
 var rowClose=r.url?'</a>':'</div>';
-h+=rowOpen+'<span class="recent-time">'+t+'</span><span class="recent-label" title="'+r.label+'">'+r.label+'</span><span class="recent-source">'+mark+'<span class="recent-source-name">'+(D[r.source]||r.source)+'</span></span>'+sev+rowClose;
+h+=rowOpen+'<span class="recent-time">'+t+'</span><span class="recent-label" title="'+esc(r.label)+'">'+esc(r.label)+'</span><span class="recent-source">'+mark+'<span class="recent-source-name">'+esc(D[r.source]||r.source)+'</span></span>'+sev+rowClose;
 }
 if(h!==lastRecentHtml&&recentCanUpdate(rb)){rb.innerHTML=h;lastRecentHtml=h;}
 recentSeenKeys=recentKeys;recentBaselineReady=true;
@@ -2576,6 +2579,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
             ts = datetime.datetime.now().strftime("%H:%M:%S")
             print(ts + " SSL/connection error: " + str(e))
 
+    def end_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+            "font-src https://fonts.gstatic.com; img-src 'self' data:; "
+            "connect-src 'self'; object-src 'none'; frame-ancestors 'none'; "
+            "base-uri 'none'; form-action 'none'",
+        )
+        super().end_headers()
+
     def do_GET(self):
         self.close_connection = True
         if self.path == "/":
@@ -2583,7 +2601,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Connection", "close")
             self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(page.encode("utf-8"))))
             self.end_headers()
             self.wfile.write(page.encode("utf-8"))
@@ -2630,7 +2648,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Connection", "close")
         self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(encoded)))
         self.end_headers()
         self.wfile.write(encoded)
@@ -2688,7 +2706,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         })
         self.send_response(200)
         self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(data.encode("utf-8"))))
         self.end_headers()
         self.wfile.write(data.encode("utf-8"))
