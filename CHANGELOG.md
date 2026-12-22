@@ -1,5 +1,24 @@
 # Changelog
 
+## 3.20.0 — 2026-12-22
+
+### Added
+- **Dashboard activity chart** — responsive SVG activity chart with 7D/30D range selection, hover/touch/keyboard crosshair and tooltip, UTC labels, empty/unavailable/error states, stale-chart preservation, and cached `/api/activity` data.
+- **Historical dashboard snapshots** — hourly aggregate-only counter snapshots in `logs/dashboard_history.db`, written only by the dashboard server background task, used for raw-paste daily net changes and active-source history.
+- **Live update controls** — pause/resume automatic refresh, live status indicator, new-row and metric update highlights, reduced-motion support, and accessible chart/focus behavior.
+
+### Changed
+- **Dashboard design system and layout** — 4px spacing scale, panel surfaces/radii, continuous summary statistics strip, reordered sections (Recent Detections 60% left, Top Detection Categories 40% right), responsive layouts from 320–1920px, compact header/footer, and polished footer/version display.
+- **Summary metrics** — four metrics with contextual daily stats, neutral values, lime active-source emphasis, accurate detection-index daily counts, and preserved raw-paste count semantics.
+- **Recent detections** — reorganized Time | Detection category | Source | Severity columns, simplified severity styling, aligned source marks, and preserved link and privacy-modal behavior.
+- **Top detection categories** — compact ranking bars scaled relative to the top category, correct all-primary-detection percentage denominator, and improved spacing.
+- **Sources table** — clarified headers, Active/Stale/Unknown statuses, sortable columns with persisted order, zero-value muting, right-aligned Last activity, and mobile card layout.
+- **Dashboard API** — `/api/stats` includes summary, history, and top totals; `/api/activity` returns fixed 30-day daily counts of distinct pastes with primary detections, cached for 60 seconds and without parameters.
+- **Accessibility and interaction** — keyboard navigation, visible focus indicators, reduced-motion support, restrained transitions, and non-color status text.
+
+### Fixed
+- Corrected responsive overflow, clipped metric values, source-symbol alignment, and stale/empty/unavailable dashboard states.
+
 ## 3.19.0 — 2026-12-21
 
 ### Added

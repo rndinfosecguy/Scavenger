@@ -5,7 +5,7 @@
   <img src="scavenger_logo.png" alt="Scavenger logo">
 </picture>
 
-**v3.19.0** — [CHANGELOG](CHANGELOG.md)
+**v3.20.0** — [CHANGELOG](CHANGELOG.md)
 
 Multi-source OSINT credential-leak crawler for paste sites.
 
@@ -125,7 +125,7 @@ HTTPS at `https://127.0.0.1:8080`, auto-refreshes every 60s.
 JSON endpoints:
 
 - `GET /api/stats` — current totals, source stats, top types, and recent detections.
-- `GET /api/activity` — daily `primary_detections_per_day` counts for the last 30 UTC days from `logs/detections.db`, missing days filled with `0`, no secret values or paste contents.
+- `GET /api/activity` — daily counts of distinct pastes with primary detections for the last 30 UTC days from `logs/detections.db`, no secret values or paste contents.
 
 ## Config
 
