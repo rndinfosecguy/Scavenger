@@ -7,7 +7,8 @@ from bs4 import BeautifulSoup, SoupStrainer
 import requests
 from classes.utility import (
     PASTE_ID_RE, ScavUtility, DatabaseTracker, banner, divider, is_permanent_http_status,
-    log, panel, save_paste, setup_signals, mark_crawled,
+    log, panel, save_paste, setup_signals, mark_crawled, disk_space_ok,
+    log_startup_storage_notice, maybe_apply_retention,
 )
 
 running = setup_signals()
@@ -20,10 +21,15 @@ tracked = DatabaseTracker("logs/tracker.db", table="crawled", legacy_log="logs/a
 
 banner(["s-pastebin-track", "user track - follows configs/users.txt targets",
         str(len(searchTerms)) + " search terms loaded · email:password detection always on"])
+log_startup_storage_notice()
 
 _last_mtime = 0
 iterator = 1
 while running[0]:
+    maybe_apply_retention()
+    if not disk_space_ok("pastebin pass"):
+        time.sleep(60)
+        continue
     # Auto-reload search terms if file changed on disk
     try:
         mtime = os.path.getmtime("configs/searchterms.txt")
@@ -81,6 +87,9 @@ while running[0]:
                     existsCounter += 1
                     continue
 
+                if not disk_space_ok("pastebin " + paste_id):
+                    time.sleep(60)
+                    continue
                 log("INFO", "crawling " + paste_id)
                 try:
                     curPaste = session.get("https://pastebin.com/raw/" + paste_id, timeout=10)
@@ -93,6 +102,9 @@ while running[0]:
                             time.sleep(10)
                         continue
                     pastecontent = curPaste.content.decode('utf-8', errors='replace')
+                    if not disk_space_ok("pastebin " + paste_id, len(curPaste.content)):
+                        time.sleep(60)
+                        continue
 
                     pastepath = "data/raw_pastes/pastebin/" + paste_id
                     with open(pastepath, "wb") as f:

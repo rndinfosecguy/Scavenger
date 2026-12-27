@@ -34,12 +34,80 @@ CREATE TABLE IF NOT EXISTS daily_metrics (
 )
 """
 
+_PROCESSED_OFFSETS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS processed_offsets (
+    source TEXT PRIMARY KEY,
+    offset INTEGER NOT NULL DEFAULT 0,
+    updated_at REAL NOT NULL
+)
+"""
+
 _COLUMNS = (
     "day",
     "first_ts", "first_raw", "first_pw", "first_sec", "first_active", "first_total",
     "last_ts", "last_raw", "last_pw", "last_sec", "last_active", "last_total",
 )
 _SELECT_COLUMNS = ", ".join(_COLUMNS)
+
+
+def ensure_processed_offsets_table(path=HISTORY_DB):
+    """Create the processed offset table; return False on read-only/error."""
+    try:
+        parent = os.path.dirname(path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        conn = _connect(path)
+        try:
+            with conn:
+                conn.execute(_PROCESSED_OFFSETS_SCHEMA)
+        finally:
+            conn.close()
+        return True
+    except (sqlite3.Error, OSError):
+        return False
+
+
+def load_processed_offsets(path=HISTORY_DB):
+    """Return {source: retained-pruned processed offset}."""
+    if not os.path.exists(path):
+        return {}
+    try:
+        conn = _connect(path)
+        try:
+            rows = conn.execute(
+                "SELECT source, offset FROM processed_offsets"
+            ).fetchall()
+            return {str(row["source"]): int(row["offset"]) for row in rows}
+        finally:
+            conn.close()
+    except (sqlite3.Error, OSError):
+        return {}
+
+
+def add_processed_offset(source, amount, path=HISTORY_DB, ts=None):
+    """Add to a source's processed offset; return False on read-only/error."""
+    try:
+        amount = int(amount)
+        parent = os.path.dirname(path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        now = float(time.time() if ts is None else ts)
+        conn = _connect(path)
+        try:
+            with conn:
+                conn.execute(_PROCESSED_OFFSETS_SCHEMA)
+                conn.execute(
+                    "INSERT INTO processed_offsets (source, offset, updated_at) "
+                    "VALUES (?, ?, ?) ON CONFLICT(source) DO UPDATE SET "
+                    "offset = MAX(0, offset + excluded.offset), "
+                    "updated_at = excluded.updated_at",
+                    (str(source), amount, now),
+                )
+        finally:
+            conn.close()
+        return True
+    except (sqlite3.Error, OSError, TypeError, ValueError):
+        return False
 
 
 def utc_day(ts=None):

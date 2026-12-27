@@ -7,7 +7,8 @@ import time
 import requests
 from classes.utility import (
     ScavUtility, DatabaseTracker, banner, divider, is_permanent_http_status, log,
-    save_paste, setup_signals, mark_crawled,
+    save_paste, setup_signals, mark_crawled, disk_space_ok, log_startup_storage_notice,
+    maybe_apply_retention,
 )
 
 running = setup_signals()
@@ -23,8 +24,13 @@ backoff = 5
 
 banner(["s-pastegg", "polls https://api.paste.gg/v1/pastes for new pastes",
         str(len(searchTerms)) + " search terms loaded · email:password detection always on"])
+log_startup_storage_notice()
 
 while running[0]:
+    maybe_apply_retention()
+    if not disk_space_ok("pastegg pass"):
+        time.sleep(60)
+        continue
     divider("pastegg pass")
     # Auto-reload search terms if file changed on disk
     try:
@@ -58,6 +64,7 @@ while running[0]:
 
         newcounter = 0
         hitcounter = 0
+        disk_blocked = False
 
         for entry in data["result"]:
             if not running[0]:
@@ -69,6 +76,9 @@ while running[0]:
             if tracked.has(paste_id):
                 continue
 
+            if not disk_space_ok("pastegg " + paste_id):
+                disk_blocked = True
+                break
             log("INFO", "crawling pastegg " + paste_id)
             try:
                 # Fetch paste detail to get file IDs
@@ -121,6 +131,10 @@ while running[0]:
                 content = "\n".join(content_parts)
                 del content_parts
 
+                if not disk_space_ok("pastegg " + paste_id,
+                                     len(content.encode("utf-8", errors="replace"))):
+                    disk_blocked = True
+                    break
                 pastepath = "data/raw_pastes/pastegg/" + paste_id
                 with open(pastepath, "w") as f:
                     f.write(content)
@@ -136,6 +150,10 @@ while running[0]:
                 time.sleep(10)
                 continue
 
+        if disk_blocked:
+            log("WARN", "pass paused — disk space below minimum; retrying later")
+            time.sleep(60)
+            continue
         divider()
         log("OK", "pass complete — crawled " + str(newcounter) + " new, found " + str(hitcounter) + " hit(s)")
         mark_crawled("pastegg")

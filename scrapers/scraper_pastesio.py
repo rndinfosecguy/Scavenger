@@ -10,7 +10,8 @@ import time
 import requests
 from classes.utility import (
     ScavUtility, DatabaseTracker, banner, log, save_paste,
-    setup_signals, mark_crawled,
+    setup_signals, mark_crawled, disk_space_ok, log_startup_storage_notice,
+    maybe_apply_retention,
 )
 
 running = setup_signals()
@@ -61,6 +62,8 @@ def handle(response):
             return True
 
         content = data["success"]["content"]
+        if not disk_space_ok("pastesio " + paste_id, len(content)):
+            return True
         log("OK", "hit — " + paste_id)
         with open(pastepath, "w") as f:
             f.write(content)
@@ -90,8 +93,13 @@ def handle(response):
 banner(["s-pastesio", "random-ID guesser — GET https://pastes.io/api/pastes/{id}",
         str(len(searchTerms)) + " search terms loaded · email:password detection always on",
         "tier: " + TIER + " · key: " + ("set" if API_KEY else "none")])
+log_startup_storage_notice()
 
 while running[0]:
+    maybe_apply_retention()
+    if not disk_space_ok("pastesio"):
+        time.sleep(60)
+        continue
     # Auto-reload search terms if file changed on disk
     try:
         mtime = os.path.getmtime("configs/searchterms.txt")

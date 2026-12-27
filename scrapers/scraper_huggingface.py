@@ -14,7 +14,8 @@ from classes.utility import (
     DEFAULT_UA, DOC_PATH_RE, KEYWORD_STRICT_SOURCES, MIN_CONFIDENCE_BY_SOURCE,
     RULE_PATH_RE, TEST_PATH_RE, DetectionStore, ScavUtility, TransientFetchError,
     banner, divider, log, mark_crawled, mark_primary_detections, save_paste,
-    setup_signals,
+    setup_signals, disk_space_ok, log_startup_storage_notice,
+    maybe_apply_retention,
 )
 
 CONFIG_PATH = "configs/huggingface.json"
@@ -791,6 +792,8 @@ def process_repo(session, repo_type, repo_item, cfg, tools, search_terms,
             metrics["skipped"] += 1
             state.set_file(repo_type, repo_id, path, oid, paste_id)
             continue
+        if not disk_space_ok("huggingface " + paste_id):
+            return newcounter, hitcounter, file_requests, True
         log("INFO", "crawling huggingface " + paste_id)
         file_requests += 1
         try:
@@ -813,6 +816,8 @@ def process_repo(session, repo_type, repo_item, cfg, tools, search_terms,
             state.set_file(repo_type, repo_id, path, oid, paste_id)
             continue
 
+        if not disk_space_ok("huggingface " + paste_id, len(raw_text)):
+            return newcounter, hitcounter, file_requests, True
         pastepath = "data/raw_pastes/huggingface/" + safe_id
         old_oid = known_files.get(path)
         if old_oid and old_oid != oid:
@@ -890,10 +895,15 @@ def main():
     banner(["s-huggingface", "public models/datasets/Spaces (unauthenticated)",
             str(len(search_terms)) + " search terms loaded · "
             + str(len(cfg["repo_types"])) + " repo types · no API keys"])
+    log_startup_storage_notice()
 
     _last_mtime = 0
     backoff = 5
     while running[0]:
+        maybe_apply_retention()
+        if not disk_space_ok("huggingface pass"):
+            _sleep(60, running)
+            continue
         try:
             mtime = os.path.getmtime("configs/searchterms.txt")
             if mtime != _last_mtime:

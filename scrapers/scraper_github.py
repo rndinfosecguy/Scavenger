@@ -11,7 +11,8 @@ from bs4 import BeautifulSoup, SoupStrainer
 
 from classes.utility import (
     DatabaseTracker, ScavUtility, banner, divider, is_permanent_http_status, log,
-    save_paste, setup_signals, mark_crawled,
+    save_paste, setup_signals, mark_crawled, disk_space_ok, log_startup_storage_notice,
+    maybe_apply_retention,
 )
 
 running = setup_signals()
@@ -27,8 +28,13 @@ backoff = 5
 
 banner(["s-github", "polls https://gist.github.com/discover for latest gists",
         str(len(searchTerms)) + " search terms loaded · email:password detection always on"])
+log_startup_storage_notice()
 
 while running[0]:
+    maybe_apply_retention()
+    if not disk_space_ok("github pass"):
+        time.sleep(60)
+        continue
     session = requests.session()
     session.headers.update({"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"})
     divider("gist pass")
@@ -51,6 +57,7 @@ while running[0]:
 
         newcounter = 0
         hitcounter = 0
+        disk_blocked = False
 
         for link in soup:
             if not running[0]:
@@ -67,6 +74,9 @@ while running[0]:
             if tracked.has(gist_id):
                 continue
 
+            if not disk_space_ok("github " + gist_id):
+                disk_blocked = True
+                break
             log("INFO", "crawling gist " + gist_id)
             try:
                 raw = session.get("https://gist.github.com/" + user + "/" + gist_id + "/raw",
@@ -83,6 +93,10 @@ while running[0]:
 
                 content = raw.text
                 del raw
+                if not disk_space_ok("github " + gist_id,
+                                     len(content.encode("utf-8", errors="replace"))):
+                    disk_blocked = True
+                    break
                 pastepath = "data/raw_pastes/github/" + gist_id
                 with open(pastepath, "w") as f:
                     f.write(content)
@@ -101,6 +115,10 @@ while running[0]:
         del soup
         del session
         gc.collect()
+        if disk_blocked:
+            log("WARN", "pass paused — disk space below minimum; retrying later")
+            time.sleep(60)
+            continue
         divider()
         log("OK", "pass complete — crawled " + str(newcounter) + " new gist(s), found " + str(hitcounter) + " hit(s)")
         mark_crawled("github")

@@ -1,0 +1,11 @@
+{
+  "enabled": false,
+  "raw_max_age_days": 90,
+  "max_archives_per_source": 12,
+  "run_interval_minutes": 60,
+  "keep_hit_files": true,
+  "disk_warn_free_mb": 1024,
+  "disk_min_free_mb": 256,
+  "disk_min_free_percent": 2.0,
+  "source_overrides": {}
+}

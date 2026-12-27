@@ -12,6 +12,7 @@ import requests
 from classes.utility import (
     DEFAULT_UA, MIN_CONFIDENCE_BY_SOURCE, DatabaseTracker, ScavUtility, banner,
     divider, log, mark_crawled, mark_primary_detections, save_paste, setup_signals,
+    disk_space_ok, log_startup_storage_notice, maybe_apply_retention,
 )
 
 CONFIG_PATH = "configs/code_search.json"
@@ -218,10 +219,15 @@ def main():
     banner(["s-sourcegraph", "queries Sourcegraph public code search (unauthenticated)",
             str(len(search_terms)) + " local search terms loaded · "
             + str(len(cfg["queries"])) + " code search queries"])
+    log_startup_storage_notice()
 
     _last_mtime = 0
     backoff = 5
     while running[0]:
+        maybe_apply_retention()
+        if not disk_space_ok("sourcegraph pass"):
+            _sleep(60, running)
+            continue
         try:
             mtime = os.path.getmtime("configs/searchterms.txt")
             if mtime != _last_mtime:
@@ -282,9 +288,13 @@ def main():
                     continue
                 if tracked.has(paste_id):
                     continue
+                if not disk_space_ok("sourcegraph " + result["path"]):
+                    break
                 log("INFO", "crawling sourcegraph " + result["repository"] + " " + result["path"])
                 try:
                     content = fetch_content(session, result, cfg["max_file_bytes"])
+                    if not disk_space_ok("sourcegraph " + result["path"], len(content)):
+                        break
                     pastepath = "data/raw_pastes/sourcegraph/" + safe_id
                     with open(pastepath, "w", encoding="utf-8", errors="replace") as f:
                         f.write(content)

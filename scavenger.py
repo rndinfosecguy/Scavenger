@@ -76,6 +76,10 @@ def _build_panel_lines():
     lines.append("  --start-all  start all scrapers + dashboard")
     lines.append("  --stop-all   stop all managed sessions")
     lines.append("  --status     show tmux and last-crawl state")
+    lines.append("  --disk-report       show data/archive/log/db disk usage")
+    lines.append("  --retention-status  show retention status and candidates")
+    lines.append("  --retention-apply   apply retention now if enabled")
+    lines.append("  --purge-data       delete all data/archive/logs (confirmation required)")
     lines.append("  --stop       stop selected sessions (no flags = all)")
     lines.append("  --restart    restart selected sessions (no flags = all)")
     lines.append("  --version    print version")
@@ -115,6 +119,14 @@ def _build_parser():
                          help="Stop selected sessions (no flags = all)")
     control.add_argument("--restart", action="store_true",
                          help="Restart selected sessions (no flags = all)")
+    control.add_argument("--disk-report", action="store_true",
+                         help="Show storage and free-space usage")
+    control.add_argument("--retention-status", action="store_true",
+                         help="Show retention status and candidate files without deleting")
+    control.add_argument("--retention-apply", action="store_true",
+                         help="Apply retention now if enabled")
+    control.add_argument("--purge-data", action="store_true",
+                         help="Delete all collected data/logs and reset storage")
     control.add_argument("--version", action="store_true",
                          help="Print the Scavenger version")
     return parser
@@ -365,6 +377,44 @@ def _collect_flags(args, items):
     return {getattr(args, name.replace("-", "_")) for _, name, *_ in items}
 
 
+def _purge_all_data():
+    from classes.storage import purge_runtime_data
+    print("WARNING: This will permanently delete ALL collected Scavenger data:")
+    print("  - raw pastes")
+    print("  - password and sensitive hit files")
+    print("  - archives")
+    print("  - tracker, detection, and dashboard history databases")
+    print("  - logs and the generated TLS certificate")
+    print("  - running managed Scavenger tmux sessions will be stopped")
+    print("Configuration files in configs/ and source code will be kept.")
+    print("This cannot be undone.")
+    try:
+        answer = input("Type PURGE to confirm, or anything else to cancel: ")
+    except (EOFError, KeyboardInterrupt):
+        print("\nPurge cancelled.")
+        return False
+    if answer.strip() != "PURGE":
+        print("Purge cancelled.")
+        return False
+    records = _session_records()
+    running = [record for record in records if _session_state(record["session"]) is True]
+    if running:
+        print("Stopping running Scavenger sessions...")
+        if not _stop_sessions(records):
+            print("ERROR: could not stop all Scavenger sessions; purge aborted.")
+            return False
+    result = purge_runtime_data()
+    if result["removed"]:
+        print("Purged runtime data: " + ", ".join(result["removed"]))
+    if result["errors"]:
+        print("Purge completed with errors:")
+        for error in result["errors"]:
+            print("  " + error)
+        return False
+    print("Storage reset complete.")
+    return True
+
+
 def main():
     parser = _build_parser()
     args = parser.parse_args()
@@ -380,7 +430,11 @@ def main():
                  "stop-all" if args.stop_all else
                  "status" if args.status else
                  "stop" if args.stop else
-                 "restart" if args.restart else None)
+                 "restart" if args.restart else
+                 "disk-report" if args.disk_report else
+                 "retention-status" if args.retention_status else
+                 "retention-apply" if args.retention_apply else
+                 "purge-data" if args.purge_data else None)
 
     if args.version:
         if any_scraper or any_utility or any_editor or operation:
@@ -407,8 +461,35 @@ def main():
         log("ERROR", "--" + operation + " cannot be combined with source flags")
         sys.exit(1)
 
+    if operation == "purge-data":
+        if any_scraper or any_utility or any_editor:
+            from classes.utility import log
+            log("ERROR", "--purge-data cannot be combined with other arguments")
+            sys.exit(1)
+        sys.exit(0 if _purge_all_data() else 1)
+
+    if operation in ("disk-report", "retention-status", "retention-apply"):
+        if any_scraper or any_utility or any_editor:
+            from classes.utility import log
+            log("ERROR", "--" + operation + " cannot be combined with other arguments")
+            sys.exit(1)
+        if operation == "disk-report":
+            from classes.storage import disk_usage_report, format_disk_report
+            print(format_disk_report(disk_usage_report()))
+            sys.exit(0)
+        if operation == "retention-status":
+            from classes.storage import retention_report, format_retention_report
+            print(format_retention_report(retention_report()))
+            sys.exit(0)
+        from classes.storage import apply_retention, format_apply_report
+        result = apply_retention()
+        print(format_apply_report(result))
+        sys.exit(0 if result["applied"] else 1)
+
     if operation:
         if operation == "start-all":
+            from classes.utility import log_startup_storage_notice
+            log_startup_storage_notice()
             ok = _start_sessions(_all_start_records())
             sys.exit(0 if ok else 1)
         if operation == "stop-all":
@@ -418,6 +499,8 @@ def main():
             _show_status(_selected_sessions(args))
             return
         if operation == "restart" and not (any_scraper or any_utility):
+            from classes.utility import log_startup_storage_notice
+            log_startup_storage_notice()
             ok = _stop_sessions(_session_records())
             ok = _start_sessions(_all_start_records()) and ok
             sys.exit(0 if ok else 1)
@@ -428,6 +511,9 @@ def main():
         sys.exit(0 if ok else 1)
 
     # Start scrapers
+    if any_scraper or any_utility:
+        from classes.utility import log_startup_storage_notice
+        log_startup_storage_notice()
     ok = True
     for flag, name, script, session, *_ in SCRAPERS:
         if getattr(args, name.replace("-", "_")):

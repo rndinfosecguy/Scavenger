@@ -14,6 +14,8 @@ import zipfile
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
+from classes.storage import disk_space_status, maybe_apply_retention
+
 try:
     import fcntl
 except ImportError:
@@ -334,6 +336,35 @@ def log(level, message):
     print(Style.DIM + timestamp + Style.RESET_ALL + " " + color + icon + Style.RESET_ALL + " " + message)
 
 
+_last_disk_warning = 0.0
+
+
+def log_startup_storage_notice():
+    """Log current filesystem free-space state at process startup."""
+    status = disk_space_status()
+    if status["level"] == "critical":
+        log("ERROR", "low disk space: " + status["summary"]
+            + " (below configured minimum thresholds)")
+    elif status["level"] == "warn":
+        log("WARN", "low disk space: " + status["summary"])
+    else:
+        log("INFO", "disk free: " + status["summary"])
+
+
+def disk_space_ok(context="", required_bytes=0):
+    """Return False when critical free-space thresholds are breached."""
+    global _last_disk_warning
+    status = disk_space_status(required_bytes=required_bytes)
+    if status["level"] != "critical":
+        return True
+    now = time.time()
+    if now - _last_disk_warning >= 60:
+        _last_disk_warning = now
+        log("WARN", "low disk space (" + context + "): " + status["summary"]
+            + " - pausing writes/fetches")
+    return False
+
+
 def load_archive_enabled():
     """Return whether archiving is enabled in configs/archive.json."""
     global _archive_settings_cache
@@ -636,6 +667,8 @@ class ScavUtility:
             return False
 
         source = os.path.basename(os.path.normpath(directory))
+        if not disk_space_ok("archive " + source):
+            return False
         os.makedirs("archive", exist_ok=True)
         lockpath = os.path.join("archive", ".archive-" + source + ".lock")
 
@@ -1149,6 +1182,9 @@ def save_paste(source_dir, paste_id, pastepath, content, search_terms,
             strict_keywords=source_dir in KEYWORD_STRICT_SOURCES,
             min_confidence=MIN_CONFIDENCE_BY_SOURCE.get(source_dir, 0),
         )
+    if not disk_space_ok("save_paste " + source_dir,
+                         len(content) if isinstance(content, str) else 0):
+        return 0
     detections = list(detections)
     matches = [(d.category, d.value, d.bucket) for d in detections]
 
@@ -1230,6 +1266,7 @@ def run_scraper(
         import urllib3
         urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
+    log_startup_storage_notice()
     tools = ScavUtility()
     search_terms = tools.loadSearchTerms()
     tracked = DatabaseTracker("logs/tracker.db", table=dedup_table)
@@ -1252,6 +1289,10 @@ def run_scraper(
     _last_mtime = 0
 
     while running[0]:
+        maybe_apply_retention()
+        if not disk_space_ok(session_name + " pass"):
+            time.sleep(60)
+            continue
         # Auto-reload search terms if file changed on disk
         try:
             mtime = os.path.getmtime("configs/searchterms.txt")
@@ -1288,6 +1329,7 @@ def run_scraper(
             newcounter = 0
             hitcounter = 0
             seen = set()
+            disk_blocked = False
 
             for link in soup:
                 if not running[0]:
@@ -1307,6 +1349,9 @@ def run_scraper(
                 if tracked.has(pid) or os.path.exists("data/raw_pastes/" + sdir + "/" + safe_pid):
                     continue
 
+                if not disk_space_ok(source_name + " " + pid):
+                    disk_blocked = True
+                    break
                 log("INFO", "crawling " + source_name + " " + pid)
                 try:
                     try:
@@ -1321,6 +1366,10 @@ def run_scraper(
                         tracked.add(pid)
                         continue
 
+                    if not disk_space_ok(source_name + " " + pid,
+                                         len(content) if isinstance(content, str) else 0):
+                        disk_blocked = True
+                        break
                     pastepath = "data/raw_pastes/" + sdir + "/" + safe_pid
                     with open(pastepath, "w") as f:
                         f.write(content)
@@ -1334,6 +1383,11 @@ def run_scraper(
                     log("ERROR", source_name + " " + pid + " failed: " + str(e))
                     time.sleep(10)
                     continue
+
+            if disk_blocked:
+                log("WARN", "pass paused — disk space below minimum; retrying later")
+                time.sleep(60)
+                continue
 
             if per_pass_session and running[0]:
                 del session

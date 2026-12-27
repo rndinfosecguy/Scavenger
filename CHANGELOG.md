@@ -1,5 +1,20 @@
 # Changelog
 
+## 3.21.0 — 2026-12-27
+
+### Added
+- **Storage reporting** — added `--disk-report` for per-source raw, password-hit, sensitive-hit, archive, log, database, and free-space usage.
+- **Optional retention policy** — disabled by default via `configs/retention.json`; supports raw-paste max age, archive count limits per source, per-source overrides, and configurable free-space warning/minimum thresholds.
+- **Automatic retention** — throttled maintenance hook runs at most once per `run_interval_minutes` (default 60) from scraper/dashboard processes with a shared non-blocking lock and timestamp so simultaneous triggers skip instead of overlapping.
+- **Retention inspection and manual trigger** — `--retention-status` shows candidates, last run, and next automatic run without deleting files; `--retention-apply` manually applies retention when enabled.
+- **Processed-count offsets** — retained raw/archive deletions record aggregate offsets in `logs/dashboard_history.db`, preserving cumulative dashboard Processed pastes totals without pruning detection rows or history snapshots.
+- **Free-space protection** — startup disk-space notices in the control script and scrapers; archive saves and scraper fetches/writes pause gracefully when critical free-space thresholds are reached.
+- **Full data purge** — `--purge-data` stops managed sessions, deletes `data/`, `archive/`, and `logs/`, and recreates clean storage directories after explicit `PURGE` confirmation.
+
+### Changed
+- **Retention documentation and CLI** — added a Retention section to `README.md` explaining automatic operation, locking, limits, and when to use the manual trigger; renamed the read-only check to `--retention-status`.
+- **Dashboard processed counts** — added per-source processed offsets and fixed archive source-prefix matching so `github_activity` archives are not counted under `github`.
+
 ## 3.20.1 — 2026-12-22
 
 ### Security

@@ -12,7 +12,8 @@ import requests
 from classes.utility import (
     DEFAULT_UA, KEYWORD_STRICT_SOURCES, MIN_CONFIDENCE_BY_SOURCE, DatabaseTracker,
     ScavUtility, TransientFetchError, banner, divider, log, mark_crawled,
-    mark_primary_detections, save_paste, setup_signals,
+    mark_primary_detections, save_paste, setup_signals, disk_space_ok,
+    log_startup_storage_notice, maybe_apply_retention,
 )
 
 CONFIG_PATH = "configs/github_activity.json"
@@ -371,6 +372,8 @@ def save_activity_item(paste_id, content, tools, search_terms, tracked, seen_val
             fresh_keys.add(key)
         fresh.append(detection)
     pastepath = "data/raw_pastes/github_activity/" + safe_id
+    if not disk_space_ok("github_activity " + paste_id, len(content)):
+        return 0
     try:
         with open(pastepath, "w", encoding="utf-8", errors="replace") as f:
             f.write(content)
@@ -420,6 +423,7 @@ def main():
 
     banner(["s-github-activity", "public events / issues / PRs / commits (GitHub API)",
             auth_text + " · " + str(len(search_terms)) + " search terms loaded"])
+    log_startup_storage_notice()
 
     if not cfg["token"] and cfg["code_search_queries"]:
         log("INFO", "GitHub code search queries skipped: token required")
@@ -427,6 +431,10 @@ def main():
     _last_mtime = 0
     backoff = 5
     while running[0]:
+        maybe_apply_retention()
+        if not disk_space_ok("github_activity pass"):
+            _sleep(60, running)
+            continue
         try:
             mtime = os.path.getmtime("configs/searchterms.txt")
             if mtime != _last_mtime:

@@ -16,6 +16,7 @@ from urllib.parse import quote, urlsplit
 from classes.dashboard_history import (
     SNAPSHOT_INTERVAL,
     build_summary as build_dashboard_summary,
+    load_processed_offsets,
     record_snapshot as record_history_snapshot,
 )
 from classes.utility import (
@@ -27,6 +28,7 @@ from classes.utility import (
     _split_huggingface_entry,
     ensure_detection_backfill,
     log as utility_log,
+    maybe_apply_retention,
 )
 
 PORT = 8080
@@ -194,6 +196,9 @@ def count_archived(source, per_archive=ARCHIVE_THRESHOLD):
         return 0
     for f in entries:
         if not (f.startswith(source + "_") and f.endswith(".zip")):
+            continue
+        if any(other != source and len(other) > len(source)
+               and f.startswith(other + "_") for other in SOURCES):
             continue
         m = re.search(r'_n(\d+)(?:_\d+)?\.zip$', f)
         if m:
@@ -396,9 +401,12 @@ def collect_recent(limit=10):
 def _collect_stats():
     rows = []
     totals = {"raw": 0, "passwords": 0, "sensitive": 0}
+    processed_offsets = load_processed_offsets()
 
     for source in SOURCES:
-        raw = count_files(DATA_DIRS["raw"] + "/" + source) + count_archived(source)
+        raw = (count_files(DATA_DIRS["raw"] + "/" + source)
+               + count_archived(source)
+               + int(processed_offsets.get(source, 0)))
         pw = count_files(DATA_DIRS["passwords"] + "/" + source)
         sec = count_files(DATA_DIRS["sensitive"] + "/" + source)
         rows.append((source, raw, pw, sec))
@@ -558,12 +566,16 @@ def _record_current_snapshot():
 
 
 def _snapshot_loop(stop_event):
-    """Capture aggregate counters hourly while the dashboard server runs."""
+    """Capture aggregate counters hourly and run automatic retention."""
     while not stop_event.wait(SNAPSHOT_INTERVAL):
         try:
             _record_current_snapshot()
         except Exception as e:
             utility_log("WARN", "dashboard history snapshot failed: " + str(e))
+        try:
+            maybe_apply_retention()
+        except Exception as e:
+            utility_log("WARN", "automatic retention failed: " + str(e))
 
 
 def _format_detection_today(metric):
