@@ -8,6 +8,36 @@ import sys
 import time
 import urllib.request
 
+from classes.utility import DETECTION_SOURCES, Fore, Style
+
+RESET = Style.RESET_ALL
+_SOURCE_SET = set(DETECTION_SOURCES)
+
+
+def _paint(text, color="", style=""):
+    return style + color + str(text) + RESET
+
+
+def _section(text):
+    return _paint(text, Fore.CYAN, Style.BRIGHT)
+
+
+def _option(text):
+    return _paint(text, Fore.YELLOW, Style.BRIGHT)
+
+
+def _label(text):
+    return _paint(text, Fore.CYAN)
+
+
+def _cell(text, width, color="", style=""):
+    plain = str(text)
+    padded = plain.ljust(width)
+    if not color and not style:
+        return padded
+    return style + color + plain + RESET + (" " * (width - len(plain)))
+
+
 # Each entry: (flag_letter, long_name, script, tmux_session, help_text, source)
 SCRAPERS = [
     ("a", "pastebin-archive", "scrapers/scraper_pastebin_archive.py", "s-pastebin-archive",
@@ -60,43 +90,84 @@ def _help_text(flag, items):
 
 
 def _build_panel_lines():
-    lines = ["", "  SCRAPERS"]
+    lines = ["", _section("  SCRAPERS")]
     for flag, name, *_ in SCRAPERS:
-        lines.append("  -" + flag + ", --" + name + "  " + _help_text(flag, SCRAPERS))
+        lines.append("  " + _option("-" + flag + ", --" + name) + "  "
+                     + _help_text(flag, SCRAPERS))
     lines.append("")
-    lines.append("  UTILITIES")
+    lines.append(_section("  UTILITIES"))
     for flag, name, *_ in UTILITIES:
-        lines.append("  -" + flag + ", --" + name + "  " + _help_text(flag, UTILITIES))
+        lines.append("  " + _option("-" + flag + ", --" + name) + "  "
+                     + _help_text(flag, UTILITIES))
     lines.append("")
-    lines.append("  EDITORS  (cannot be combined with other flags)")
+    lines.append(_section("  EDITORS  (cannot be combined with other flags)"))
     for flag, name, *_ in EDITORS:
-        lines.append("  -" + flag + ", --" + name + "  " + _help_text(flag, EDITORS))
+        lines.append("  " + _option("-" + flag + ", --" + name) + "  "
+                     + _help_text(flag, EDITORS))
     lines.append("")
-    lines.append("  CONTROL")
-    lines.append("  --start-all  start all scrapers + dashboard")
-    lines.append("  --stop-all   stop all managed sessions")
-    lines.append("  --status     show tmux and last-crawl state")
-    lines.append("  --disk-report       show data/archive/log/db disk usage")
-    lines.append("  --retention-status  show retention status and candidates")
-    lines.append("  --retention-apply   apply retention now if enabled")
-    lines.append("  --purge-data       delete all data/archive/logs (confirmation required)")
-    lines.append("  --stop       stop selected sessions (no flags = all)")
-    lines.append("  --restart    restart selected sessions (no flags = all)")
-    lines.append("  --version    print version")
+    lines.append(_section("  CONTROL"))
+    controls = [
+        ("--start-all", "start all scrapers + dashboard"),
+        ("--stop-all", "stop all managed sessions"),
+        ("--status", "show tmux and last-crawl state"),
+        ("--disk-report", "show data/archive/log/db disk usage"),
+        ("--retention-status", "show retention status and candidates"),
+        ("--retention-apply", "apply retention now if enabled"),
+        ("--purge-data", "delete all data/archive/logs (confirmation required)"),
+        ("--stop", "stop selected sessions (no flags = all)"),
+        ("--restart", "restart selected sessions (no flags = all)"),
+        ("--version", "print version"),
+    ]
+    for option, description in controls:
+        lines.append("  " + _option(option.ljust(19)) + " " + description)
     lines.append("")
-    lines.append("  python3 scavenger.py -a -t  (combine flags)")
+    lines.append(_paint("  python3 scavenger.py -a -t  (combine flags)", style=Style.DIM))
     return lines
 
 
 def _show_panel():
     from classes.utility import panel
-    panel("scavenger", *_build_panel_lines(), width=80)
+    panel(_section("scavenger"), *_build_panel_lines(), width=80)
+
+
+class _ColorHelpFormatter(argparse.RawDescriptionHelpFormatter):
+    def format_help(self):
+        text = super().format_help()
+        lines = []
+        in_usage = False
+        for line in text.splitlines():
+            stripped = line.lstrip()
+            if line.startswith("usage:"):
+                in_usage = True
+                lines.append(_paint(line, Fore.CYAN, Style.BRIGHT))
+            elif in_usage:
+                if line.startswith(" "):
+                    lines.append(_paint(line, Fore.CYAN, Style.BRIGHT))
+                else:
+                    in_usage = False
+                    lines.append(line)
+            elif line and not line.startswith(" ") and line.endswith(":"):
+                lines.append(_section(line))
+            elif stripped.startswith("-"):
+                indent = line[:len(line) - len(stripped)]
+                match = re.match(r"^(\S.*?)(\s{2,})(\S.*)$", stripped)
+                if match:
+                    lines.append(indent + _option(match.group(1)) + match.group(2)
+                                 + match.group(3))
+                else:
+                    lines.append(indent + _option(stripped))
+            else:
+                lines.append(line)
+        output = "\n".join(lines)
+        if text.endswith("\n"):
+            output += "\n"
+        return output
 
 
 def _build_parser():
     parser = argparse.ArgumentParser(
         description="multi-source credential-leak crawler control script",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+        formatter_class=_ColorHelpFormatter,
     )
     for flag, name, *_ in SCRAPERS:
         parser.add_argument("-" + flag, "--" + name,
@@ -305,9 +376,29 @@ def _show_status(records):
 
     headers = ("module", "flag", "session", "tmux", "last crawl", "state")
     widths = [max(len(str(row[i])) for row in [headers] + rows) for i in range(6)]
-    lines = ["  ".join(str(row[i]).ljust(widths[i]) for i in range(6))
-             for row in [headers] + rows]
-    panel("scavenger status", *lines, width=sum(widths) + 2 * (len(widths) - 1) + 4)
+    lines = ["  ".join(_cell(value, widths[i], color=Fore.CYAN, style=Style.BRIGHT)
+                              for i, value in enumerate(headers))]
+    for row in rows:
+        name, flag, session, tmux_str, last, state = row
+        tmux_color = Fore.GREEN if tmux_str == "running" else Fore.YELLOW
+        if state == "online":
+            state_color = Fore.GREEN
+        elif state == "unreachable":
+            state_color = Fore.RED
+        elif state in ("offline", "unknown"):
+            state_color = Fore.YELLOW
+        else:
+            state_color = Style.DIM
+        lines.append("  ".join([
+            _cell(name, widths[0], style=Style.BRIGHT),
+            _cell(flag, widths[1], color=Fore.YELLOW),
+            _cell(session, widths[2], style=Style.DIM),
+            _cell(tmux_str, widths[3], color=tmux_color),
+            _cell(last, widths[4]),
+            _cell(state, widths[5], color=state_color),
+        ]))
+    panel(_section("scavenger status"), *lines,
+          width=sum(widths) + 2 * (len(widths) - 1) + 4)
 
 
 def _start_sessions(records):
@@ -377,41 +468,174 @@ def _collect_flags(args, items):
     return {getattr(args, name.replace("-", "_")) for _, name, *_ in items}
 
 
+def _colorize_disk_report(text):
+    lines = []
+    for line in text.splitlines():
+        if line.startswith("Scavenger disk usage"):
+            lines.append(_section(line))
+        elif line.startswith("Storage root:"):
+            label, rest = line.split(":", 1)
+            lines.append(_label(label + ":") + rest)
+        elif line.startswith("Free space:"):
+            if "[OK]" in line:
+                color = Fore.GREEN
+            elif "[WARN]" in line:
+                color = Fore.YELLOW
+            else:
+                color = Fore.RED
+            lines.append(_paint(line, color, Style.BRIGHT))
+        elif line.startswith("Thresholds:"):
+            lines.append(_paint(line, style=Style.DIM))
+        elif line.startswith("source "):
+            lines.append(_section(line))
+        elif line.startswith("---"):
+            lines.append(_paint(line, style=Style.DIM))
+        elif line.startswith("TOTAL"):
+            lines.append(_paint(line, style=Style.BRIGHT))
+        elif line.startswith("Unmatched archive"):
+            lines.append(_paint(line, Fore.YELLOW))
+        elif line.startswith("Logs directory:"):
+            label, rest = line.split(":", 1)
+            lines.append(_label(label + ":") + rest)
+        elif line.startswith("Databases:"):
+            lines.append(_section(line))
+        elif line.startswith("Retention:"):
+            label, value = line.split(":", 1)
+            color = Fore.GREEN if "enabled" in value else Fore.YELLOW
+            lines.append(_label(label + ":") + _paint(value, color, Style.BRIGHT))
+        elif line.startswith("  "):
+            stripped = line.lstrip()
+            indent = line[:len(line) - len(stripped)]
+            parts = stripped.split(None, 1)
+            if parts and parts[0].startswith("logs/"):
+                rest = stripped[len(parts[0]):]
+                lines.append(indent + _label(parts[0]) + rest)
+            else:
+                lines.append(line)
+        elif line:
+            parts = line.split(None, 1)
+            if parts and parts[0] in _SOURCE_SET:
+                lines.append(_label(parts[0]) + line[len(parts[0]):])
+            else:
+                lines.append(line)
+        else:
+            lines.append(line)
+    return "\n".join(lines)
+
+
+def _colorize_retention_report(text):
+    lines = []
+    for line in text.splitlines():
+        if line.startswith("Retention mode:"):
+            label, value = line.split(":", 1)
+            color = Fore.GREEN if "ENABLED" in value else Fore.YELLOW
+            lines.append(_label(label + ":") + _paint(value, color, Style.BRIGHT))
+        elif line.startswith("Policy:"):
+            label, rest = line.split(":", 1)
+            lines.append(_label(label + ":") + rest)
+        elif line.startswith("Automatic retention:"):
+            label, rest = line.split(":", 1)
+            color = Fore.YELLOW if "disabled" in rest else Fore.GREEN
+            lines.append(_label(label + ":") + _paint(rest, color))
+        elif line.startswith("No pruning"):
+            lines.append(_paint(line, Fore.YELLOW))
+        elif line.startswith("Last retention run:"):
+            label, rest = line.split(":", 1)
+            if "never" in rest:
+                rest = _paint(rest, style=Style.DIM)
+            lines.append(_label(label + ":") + rest)
+        elif line.startswith("Next automatic run:"):
+            label, rest = line.split(":", 1)
+            color = Fore.YELLOW if "due" in rest else Fore.CYAN
+            lines.append(_label(label + ":") + _paint(rest, color))
+        elif line.startswith("Candidates:"):
+            label, rest = line.split(":", 1)
+            color = Fore.GREEN if rest.strip().startswith("0 ") else Fore.YELLOW
+            lines.append(_label(label + ":") + _paint(rest, color, Style.BRIGHT))
+        elif line.startswith("source "):
+            lines.append(_section(line))
+        elif line.startswith("---"):
+            lines.append(_paint(line, style=Style.DIM))
+        elif line.startswith("Status is read-only"):
+            lines.append(_paint(line, style=Style.DIM))
+        elif line:
+            parts = line.split(None, 1)
+            if parts and parts[0] in _SOURCE_SET:
+                lines.append(_label(parts[0]) + line[len(parts[0]):])
+            else:
+                lines.append(line)
+        else:
+            lines.append(line)
+    return "\n".join(lines)
+
+
+def _colorize_apply_report(text, result):
+    if not result.get("applied"):
+        if result.get("reason") == "disabled" or result.get("reason") == "locked":
+            return _paint(text, Fore.YELLOW)
+        return _paint(text, Fore.RED)
+    lines = []
+    for line in text.splitlines():
+        if line.startswith("No retention candidates"):
+            lines.append(_paint(line, Fore.GREEN))
+        elif line.startswith("Removed "):
+            lines.append(_paint(line, Fore.GREEN, Style.BRIGHT))
+        elif line.startswith("Recorded "):
+            lines.append(_paint(line, Fore.CYAN))
+        elif line.startswith("Skipped "):
+            lines.append(_paint(line, Fore.YELLOW))
+        elif line.startswith("Errors:"):
+            lines.append(_paint(line, Fore.RED, Style.BRIGHT))
+        elif line.startswith("  "):
+            lines.append(_paint(line, Fore.RED))
+        else:
+            lines.append(line)
+    return "\n".join(lines)
+
+
 def _purge_all_data():
     from classes.storage import purge_runtime_data
-    print("WARNING: This will permanently delete ALL collected Scavenger data:")
-    print("  - raw pastes")
-    print("  - password and sensitive hit files")
-    print("  - archives")
-    print("  - tracker, detection, and dashboard history databases")
-    print("  - logs and the generated TLS certificate")
-    print("  - running managed Scavenger tmux sessions will be stopped")
-    print("Configuration files in configs/ and source code will be kept.")
-    print("This cannot be undone.")
+    print(_paint("WARNING: This will permanently delete ALL collected Scavenger data:",
+                 Fore.RED, Style.BRIGHT))
+    for item in (
+        "raw pastes",
+        "password and sensitive hit files",
+        "archives",
+        "tracker, detection, and dashboard history databases",
+        "logs and the generated TLS certificate",
+        "running managed Scavenger tmux sessions will be stopped",
+    ):
+        print(_paint("  - " + item, Fore.YELLOW))
+    print(_paint("Configuration files in configs/ and source code will be kept.",
+                 style=Style.DIM))
+    print(_paint("This cannot be undone.", Fore.RED, Style.BRIGHT))
     try:
-        answer = input("Type PURGE to confirm, or anything else to cancel: ")
+        answer = input(_paint("Type PURGE to confirm, or anything else to cancel: ",
+                              Fore.YELLOW, Style.BRIGHT))
     except (EOFError, KeyboardInterrupt):
-        print("\nPurge cancelled.")
+        print("\n" + _paint("Purge cancelled.", Fore.YELLOW))
         return False
     if answer.strip() != "PURGE":
-        print("Purge cancelled.")
+        print(_paint("Purge cancelled.", Fore.YELLOW))
         return False
     records = _session_records()
     running = [record for record in records if _session_state(record["session"]) is True]
     if running:
-        print("Stopping running Scavenger sessions...")
+        print(_paint("Stopping running Scavenger sessions...", Fore.CYAN))
         if not _stop_sessions(records):
-            print("ERROR: could not stop all Scavenger sessions; purge aborted.")
+            print(_paint("ERROR: could not stop all Scavenger sessions; purge aborted.",
+                         Fore.RED, Style.BRIGHT))
             return False
     result = purge_runtime_data()
     if result["removed"]:
-        print("Purged runtime data: " + ", ".join(result["removed"]))
+        print(_paint("Purged runtime data: " + ", ".join(result["removed"]),
+                     Fore.GREEN))
     if result["errors"]:
-        print("Purge completed with errors:")
+        print(_paint("Purge completed with errors:", Fore.RED, Style.BRIGHT))
         for error in result["errors"]:
-            print("  " + error)
+            print(_paint("  " + error, Fore.RED))
         return False
-    print("Storage reset complete.")
+    print(_paint("Storage reset complete.", Fore.GREEN, Style.BRIGHT))
     return True
 
 
@@ -475,15 +699,16 @@ def main():
             sys.exit(1)
         if operation == "disk-report":
             from classes.storage import disk_usage_report, format_disk_report
-            print(format_disk_report(disk_usage_report()))
+            print(_colorize_disk_report(format_disk_report(disk_usage_report())))
             sys.exit(0)
         if operation == "retention-status":
             from classes.storage import retention_report, format_retention_report
-            print(format_retention_report(retention_report()))
+            print(_colorize_retention_report(
+                format_retention_report(retention_report())))
             sys.exit(0)
         from classes.storage import apply_retention, format_apply_report
         result = apply_retention()
-        print(format_apply_report(result))
+        print(_colorize_apply_report(format_apply_report(result), result))
         sys.exit(0 if result["applied"] else 1)
 
     if operation:

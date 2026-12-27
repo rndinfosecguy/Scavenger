@@ -410,15 +410,46 @@ def divider(title=""):
         print(Style.DIM + "─" * width + Style.RESET_ALL)
 
 
+_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _visible_length(text):
+    return len(_ANSI_ESCAPE_RE.sub("", text))
+
+
+def _clip_visible(text, width):
+    if width <= 0:
+        return ""
+    if _visible_length(text) <= width:
+        return text
+    result = []
+    visible = 0
+    index = 0
+    length = len(text)
+    while index < length and visible < width:
+        if text[index] == "\x1b":
+            match = _ANSI_ESCAPE_RE.match(text, index)
+            if match:
+                result.append(match.group(0))
+                index = match.end()
+                continue
+        result.append(text[index])
+        visible += 1
+        index += 1
+    result.append(Style.RESET_ALL)
+    return "".join(result)
+
+
 def banner(lines, width=None):
     """Print a rounded-corner box with centered text lines. Defaults to terminal width."""
     cols = width or shutil.get_terminal_size().columns
     inner = cols - 4
     print(Style.DIM + "╭" + "─" * (cols - 2) + "╮" + Style.RESET_ALL)
     for line in lines:
-        clipped = line[:inner]
-        left = (inner - len(clipped)) // 2
-        right = inner - len(clipped) - left
+        clipped = _clip_visible(line, inner)
+        clipped_len = _visible_length(clipped)
+        left = (inner - clipped_len) // 2
+        right = inner - clipped_len - left
         print(Style.DIM + "│ " + Style.RESET_ALL + " " * left + Style.BRIGHT + clipped + Style.RESET_ALL + " " * right + Style.DIM + " │" + Style.RESET_ALL)
     print(Style.DIM + "╰" + "─" * (cols - 2) + "╯" + Style.RESET_ALL)
 
@@ -428,12 +459,13 @@ def panel(title, *lines, width=None):
     cols = width or shutil.get_terminal_size().columns
     inner = cols - 4
     head = "╭── " + title + " "
-    head_len = len(head)
+    head_len = _visible_length(head)
     pad = cols - head_len - 1
     print(Style.DIM + head + "─" * max(0, pad) + "╮" + Style.RESET_ALL)
     for line in lines:
-        clipped = line[:inner]
-        print(Style.DIM + "│ " + Style.RESET_ALL + clipped + " " * (inner - len(clipped)) + Style.DIM + " │" + Style.RESET_ALL)
+        clipped = _clip_visible(line, inner)
+        clipped_len = _visible_length(clipped)
+        print(Style.DIM + "│ " + Style.RESET_ALL + clipped + " " * max(0, inner - clipped_len) + Style.DIM + " │" + Style.RESET_ALL)
     print(Style.DIM + "╰" + "─" * (cols - 2) + "╯" + Style.RESET_ALL)
 
 

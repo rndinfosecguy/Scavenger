@@ -10,6 +10,7 @@
 - **Processed-count offsets** — retained raw/archive deletions record aggregate offsets in `logs/dashboard_history.db`, preserving cumulative dashboard Processed pastes totals without pruning detection rows or history snapshots.
 - **Free-space protection** — startup disk-space notices in the control script and scrapers; archive saves and scraper fetches/writes pause gracefully when critical free-space thresholds are reached.
 - **Full data purge** — `--purge-data` stops managed sessions, deletes `data/`, `archive/`, and `logs/`, and recreates clean storage directories after explicit `PURGE` confirmation.
+- **Colored control output** — colorized control panel, status table, help text, disk/retention reports, and purge prompts in `scavenger.py`, with ANSI-aware panel alignment in `classes/utility.py`.
 
 ### Changed
 - **Retention documentation and CLI** — added a Retention section to `README.md` explaining automatic operation, locking, limits, and when to use the manual trigger; renamed the read-only check to `--retention-status`.
