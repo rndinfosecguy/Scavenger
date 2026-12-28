@@ -827,7 +827,7 @@ def build_page():
     active_class = "active-num has-active" if active_sources > 0 else "active-num"
     summary_html = (
         _metric_card(
-            "raw", "Processed pastes", fm(summary_metrics["raw"]["value"]),
+            "raw", "Processed files", fm(summary_metrics["raw"]["value"]),
             _format_metric_change(summary_metrics["raw"]["change"], summary["history_writable"]),
             "raw-num", numeric_title
         )
