@@ -128,14 +128,14 @@ Retention is **disabled by default** in `configs/retention.json`. Nothing is pru
 When enabled:
 
 - **Automatic runs** happen in scraper processes and the dashboard background loop, at most once per `run_interval_minutes` (default `60`). The interval is shared across the installation, so any running scraper or dashboard can perform the check when it is due.
-- **Single-run safety** uses the non-blocking lock file `logs/.retention.lock`. If one process is already checking/applying retention, other simultaneous triggers skip that pass instead of queueing a second run. The last completed run is logged in `logs/.retention_last_run`.
+- **Single-run safety** uses the non-blocking lock file `logs/.retention.lock`. If one process is already checking/applying retention, other simultaneous triggers skip that pass instead of queueing a second run. The last completed run time is recorded in `logs/.retention_last_run`.
 - **Raw pastes** older than `raw_max_age_days` (default `90`) are pruned.
 - **Archives** are kept newest-first up to `max_archives_per_source` (default `12`) per source; older ZIPs beyond the limit are pruned.
 - **Per-source overrides** can set `raw_max_age_days` or `max_archives_per_source` under `source_overrides`.
 - **Never pruned:** password hit files (`data/files_with_passwords/`), sensitive hit files (`data/otherSensitivePastes/`), detection rows in `logs/detections.db`, and dashboard history snapshots in `logs/dashboard_history.db`.
-- **Dashboard counts:** when retained raw/archive files are pruned, their processed counts are recorded as aggregate offsets in `logs/dashboard_history.db` so the cumulative **Processed pastes** total stays unchanged.
+- **Dashboard counts:** when retained raw/archive files are pruned, their processed counts are recorded as aggregate offsets in `logs/dashboard_history.db` so the cumulative **Processed files** total stays unchanged.
 
-`--retention-status` is a command to inspect how close each source is to retention and see when the next automatic run will be done. `--retention-apply` is only a **manual trigger for when it is needed** - for example, when no scraper or dashboard is running (so automatic maintenance cannot run), immediately after enabling/changing retention, or when you want to free space right away instead of waiting for the next interval. It uses the same global lock, so it cannot overlap an automatic run.
+`--retention-status` is a command to inspect how close each source is to retention and see when the next automatic run is due. `--retention-apply` is only a **manual trigger for when it is needed** - for example, when no scraper or dashboard is running (so automatic maintenance cannot run), immediately after enabling/changing retention, or when you want to free space right away instead of waiting for the next interval. It uses the same global lock, so it cannot overlap an automatic run.
 
 ## Dashboard
 
@@ -156,7 +156,7 @@ JSON endpoints:
 - `configs/users.txt` — target usernames for pastebin (one per line). If non-empty, `--start-all` and bare `--restart` include `pastebin-track` automatically.
 - `configs/pastesio.json` — pastes.io API key (optional) and tier (`"free"` or `"pro"`).
 - `configs/archive.json` — raw-paste archiving toggle: `enabled` (boolean).
-- `configs/retention.json` — optional retention and disk warning thresholds: disabled by default; `raw_max_age_days`, `max_archives_per_source`, `run_interval_minutes`, optional `source_overrides`, and free-space warning/minimum thresholds.
+- `configs/retention.json` — optional retention and disk warning thresholds: disabled by default; `raw_max_age_days`, `max_archives_per_source`, `run_interval_minutes`, optional `source_overrides`, and free-space warning/minimum thresholds (`disk_warn_free_mb`, `disk_min_free_mb`, `disk_min_free_percent`).
 - `configs/code_search.json` — Sourcegraph public code search queries, `exclude_files` path filter, result/file limits, and pacing sleeps for the unauthenticated `-q` scraper (no API key).
 - `configs/huggingface.json` — Hugging Face public repo types/limits, `list_sorts` discovery with cursor rotation, `search_queries`, root-first tree `priority_dirs`, file-size cap, request/rate-limit controls, and pacing sleeps for the unauthenticated `-H` scraper (no API key).
 - `configs/github_activity.json` — GitHub public events/issues/PR/commit search settings, pacing, request budgets, and an optional `token` (empty = anonymous low-volume; code search queries require a token). Fine-grained public read token strongly recommended.
@@ -167,7 +167,7 @@ JSON endpoints:
 data/
 ├── raw_pastes/               # All downloaded pastes
 ├── files_with_passwords/     # Pastes where passwords have been found
-└── otherSensitivePastes      # Pastes with other sensitive data definded by searchterms.txt
+└── otherSensitivePastes/     # Pastes with other sensitive data defined by searchterms.txt
 ```
 
 > When archiving is enabled and a source exceeds 48000 raw files, they are zipped and moved to `archive/`. Set `"enabled": false` in `configs/archive.json` to disable this.
@@ -178,8 +178,10 @@ data/
 |------|---------|
 | `scavenger.py` | Control script - launches modules via tmux |
 | `classes/utility.py` | Shared helpers: detection, scoring, SQLite stores, archive, scraper loop |
+| `classes/storage.py` | Disk reporting, optional retention, processed offsets, and free-space guards |
+| `classes/dashboard_history.py` | Aggregate dashboard history snapshots and processed-count offsets |
 | `backfill_detections.py` | One-time backfill for the SQLite detection index |
-| `scraper_*.py` | One scraper per source |
+| `scrapers/scraper_*.py` | One scraper per source |
 | `dashboard.py` | Web dashboard |
 | `setup.sh` | Setup to create dirs and install dependencies |
 
