@@ -9,6 +9,7 @@
 - **Last-crawled handling** — unreadable timestamp files and future timestamps no longer cause errors or false “active” status.
 - **Archive counting** — archive scans skip directories/symlinks and tolerate archive directory read errors.
 - **Dashboard TLS certificate** — certificate generation now creates `logs/`, installs the certificate atomically, reports openssl failures cleanly, and no longer crashes with `FileNotFoundError` on a fresh checkout.
+- **Scraper reliability** — GitHub Activity now isolates item errors, retries transient raw/API failures without permanently skipping files, handles comment pagination, enforces configured commit/file limits, and stops saving partial issues on comment failures; Sourcegraph retries transient raw failures and stops all queries on critical disk space; Hugging Face respects `skip_lfs`, avoids suffix-collision hit deletion, handles tree truncation/cursors safely, and does not mark failed repos/files complete; Pastebin track pauses cleanly on disk pressure and tolerates missing `users.txt`; GitLab skips gzip/zip snippet archives; Pastecode retries responses without `<pre>`; Paste.gg/Pastes.io validate IDs; GitHub Gists reload search terms; archiving installs ZIPs atomically and cleans temp files on failure.
 
 ### Changed
 - **CLI, editor, and setup safety** — editor flags can no longer be combined, editor launch falls back from `vi` to `vim` with failure reporting, backfill script failures return nonzero exit codes, and `setup.sh` aborts if a storage directory cannot be created.

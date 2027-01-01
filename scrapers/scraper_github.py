@@ -25,6 +25,7 @@ tracked = DatabaseTracker("logs/tracker.db", table="crawled")
 GIST_LINK_RE = re.compile(r'^/([^/]+)/([a-f0-9]{32})$')
 
 backoff = 5
+_last_mtime = 0
 
 banner(["s-github", "polls https://gist.github.com/discover for latest gists",
         str(len(searchTerms)) + " search terms loaded · email:password detection always on"])
@@ -35,6 +36,16 @@ while running[0]:
     if not disk_space_ok("github pass"):
         time.sleep(60)
         continue
+    try:
+        mtime = os.path.getmtime("configs/searchterms.txt")
+        if mtime != _last_mtime:
+            _last_mtime = mtime
+            new_terms = tools.loadSearchTerms()
+            searchTerms.clear()
+            searchTerms.update(new_terms)
+            log("OK", "reloaded " + str(len(searchTerms)) + " search terms (file changed)")
+    except OSError:
+        pass
     session = requests.session()
     session.headers.update({"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"})
     divider("gist pass")

@@ -12,9 +12,9 @@ def fetch_raw(pid, session):
         if is_permanent_http_status(resp.status_code):
             return None
         raise TransientFetchError("HTTP " + str(resp.status_code))
-    # Skip multi-file snippets (returned as tar.gz)
-    content_type = resp.headers.get("Content-Type", "")
-    if "x-gzip" in content_type or "tar" in content_type or "octet-stream" in content_type:
+    # Skip multi-file snippets (returned as tar.gz/zip)
+    content_type = resp.headers.get("Content-Type", "").lower()
+    if any(token in content_type for token in ("gzip", "zip", "tar", "octet-stream")):
         return None
     return resp.text
 

@@ -15,7 +15,9 @@ def fetch_raw(pid, session):
         raise TransientFetchError("HTTP " + str(resp.status_code))
     soup = BeautifulSoup(resp.text, 'html.parser', parse_only=SoupStrainer('pre'))
     pre = soup.find('pre')
-    return pre.get_text() if pre else None
+    if pre is None:
+        raise TransientFetchError("HTTP 200 response missing <pre> element")
+    return pre.get_text()
 
 run_scraper(
     "pastecode", "s-pastecode",

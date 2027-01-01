@@ -2,6 +2,7 @@
 """paste.gg scraper — polls https://api.paste.gg/v1/pastes for new pastes."""
 import sys, os; sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import random
+import re
 import time
 
 import requests
@@ -21,6 +22,7 @@ _last_mtime = 0
 
 tracked = DatabaseTracker("logs/tracker.db", table="tried_pastegg")
 backoff = 5
+PASTE_ID_RE = re.compile(r'^[A-Za-z0-9_.-]+$')
 
 banner(["s-pastegg", "polls https://api.paste.gg/v1/pastes for new pastes",
         str(len(searchTerms)) + " search terms loaded · email:password detection always on"])
@@ -71,6 +73,10 @@ while running[0]:
                 break
             paste_id = entry.get("id", "")
             if not paste_id:
+                continue
+            if not PASTE_ID_RE.match(paste_id) or paste_id in (".", ".."):
+                log("INFO", "skipping unsupported pastegg ID " + str(paste_id))
+                tracked.add(paste_id)
                 continue
 
             if tracked.has(paste_id):

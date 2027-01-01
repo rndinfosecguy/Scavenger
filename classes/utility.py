@@ -701,10 +701,19 @@ class ScavUtility:
         source = os.path.basename(os.path.normpath(directory))
         if not disk_space_ok("archive " + source):
             return False
-        os.makedirs("archive", exist_ok=True)
+        try:
+            os.makedirs("archive", exist_ok=True)
+        except OSError as e:
+            log("ERROR", "cannot create archive directory: " + str(e))
+            return False
         lockpath = os.path.join("archive", ".archive-" + source + ".lock")
+        try:
+            lock = open(lockpath, "a+")
+        except OSError as e:
+            log("ERROR", "cannot open archive lock for " + source + ": " + str(e))
+            return False
 
-        with open(lockpath, "a+") as lock:
+        with lock:
             if fcntl is not None:
                 try:
                     fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -718,31 +727,55 @@ class ScavUtility:
                              if os.path.isfile(os.path.join(directory, name))]
                 except FileNotFoundError:
                     return False
+                except OSError as e:
+                    log("WARN", "cannot list raw directory for " + source + ": " + str(e))
+                    return False
 
                 pastecount = len(names)
                 if pastecount <= ARCHIVE_THRESHOLD:
                     return False
 
                 stamp = str(time.time())
-                archivepath = source + "_" + stamp + "_n" + str(pastecount) + ".zip"
+                archive_name = source + "_" + stamp + "_n" + str(pastecount) + ".zip"
                 suffix = 1
-                while os.path.exists(archivepath):
-                    archivepath = (source + "_" + stamp + "_n" + str(pastecount)
-                                   + "_" + str(suffix) + ".zip")
+                while os.path.exists(os.path.join("archive", archive_name)):
+                    archive_name = (source + "_" + stamp + "_n" + str(pastecount)
+                                    + "_" + str(suffix) + ".zip")
                     suffix += 1
-                with zipfile.ZipFile(archivepath, "w", zipfile.ZIP_DEFLATED) as archive:
-                    for name in names:
-                        filepath = os.path.join(directory, name)
-                        try:
-                            archive.write(filepath, filepath)
-                        except FileNotFoundError:
-                            continue
-                shutil.move(archivepath, "archive/")
+                target = os.path.join("archive", archive_name)
+                tmp = target + ".tmp." + str(os.getpid())
+                try:
+                    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as archive:
+                        for name in names:
+                            filepath = os.path.join(directory, name)
+                            try:
+                                archive.write(filepath, filepath)
+                            except FileNotFoundError:
+                                continue
+                    os.replace(tmp, target)
+                except Exception as e:
+                    log("ERROR", "archive failed for " + source + ": " + str(e))
+                    return False
+                finally:
+                    try:
+                        if os.path.exists(tmp):
+                            os.unlink(tmp)
+                    except OSError:
+                        pass
+
+                delete_errors = 0
                 for name in names:
                     try:
                         os.remove(os.path.join(directory, name))
                     except FileNotFoundError:
                         pass
+                    except OSError as e:
+                        delete_errors += 1
+                        if delete_errors == 1:
+                            log("WARN", "could not remove raw paste during archive: " + str(e))
+                if delete_errors:
+                    log("WARN", "archived " + source + " but " + str(delete_errors)
+                        + " raw file(s) could not be removed")
                 log("OK", "archived " + str(pastecount) + " raw paste(s) from " + source)
                 return True
             finally:

@@ -11,11 +11,11 @@ from urllib.parse import quote
 
 import requests
 from classes.utility import (
-    DEFAULT_UA, DOC_PATH_RE, KEYWORD_STRICT_SOURCES, MIN_CONFIDENCE_BY_SOURCE,
-    RULE_PATH_RE, TEST_PATH_RE, DetectionStore, ScavUtility, TransientFetchError,
-    banner, divider, log, mark_crawled, mark_primary_detections, save_paste,
-    setup_signals, disk_space_ok, log_startup_storage_notice,
-    maybe_apply_retention,
+    DEFAULT_UA, DETECTION_PROFILES, DOC_PATH_RE, KEYWORD_STRICT_SOURCES,
+    MIN_CONFIDENCE_BY_SOURCE, RULE_PATH_RE, TEST_PATH_RE, DetectionStore,
+    ScavUtility, TransientFetchError, banner, divider, log, mark_crawled,
+    mark_primary_detections, save_paste, setup_signals, disk_space_ok,
+    log_startup_storage_notice, maybe_apply_retention, sanitize_filename,
 )
 
 CONFIG_PATH = "configs/huggingface.json"
@@ -51,6 +51,7 @@ SENSITIVE_NAME_RE = re.compile(
     r'(?i)(?:\.env|config|secret|credential|token|password|settings|auth|key)'
 )
 MAX_SAFE_ID_LEN = 180
+KNOWN_HIT_LABELS = {sanitize_filename(category) for category in DETECTION_PROFILES}
 
 
 def _sleep(seconds, running):
@@ -477,8 +478,7 @@ def fetch_recent_repos(session, repo_type, sort, cfg, state, limiter, running):
             deep_next = None
         else:
             _require_ok(deep_response, "Hugging Face " + repo_type + " cursor list")
-    state.set_cursor(repo_type, sort, deep_next or first_next)
-    return items
+    return items, deep_next or first_next
 
 
 def fetch_search_repos(session, repo_type, search, limit, limiter, running):
@@ -513,90 +513,97 @@ def _tree_url(repo_type, repo_id, subpath=""):
 
 
 def fetch_tree(session, repo_type, repo_id, cfg, limiter, running, metrics):
-    if cfg["tree_mode"] == "recursive":
-        url = _tree_url(repo_type, repo_id)
-        params = {"recursive": "true", "expand": "false"}
-        entries = []
-        requests_used = 0
-        while url and requests_used < cfg["max_tree_requests_per_repo"]:
+    entries = []
+    dir_paths = set()
+    requests_used = 0
+    truncated = False
+
+    def fetch_pages(first_url, params=None, collect_dirs=False, prefix="", missing_ok=False):
+        nonlocal requests_used, truncated
+        url = first_url
+        while url:
             if not running[0]:
-                return "interrupted", []
+                return "interrupted"
+            if requests_used >= cfg["max_tree_requests_per_repo"]:
+                truncated = True
+                return "truncated"
             response = _request(
                 session, url, limiter, running, params=params,
                 headers={"Accept": "application/json"},
             )
+            params = None
             requests_used += 1
-            if response.status_code in (401, 403, 404, 410):
-                return "blocked", []
+            if response.status_code in (404, 410):
+                return "missing" if missing_ok else "blocked"
             if response.status_code != 200:
                 _require_ok(response, "Hugging Face tree " + repo_id)
             data = _json(response)
             if not isinstance(data, list):
                 raise HuggingFaceTransientError("unexpected tree response for " + repo_id)
             for entry in data:
-                if isinstance(entry, dict) and entry.get("type") == "file":
-                    entries.append(entry)
+                if not isinstance(entry, dict):
+                    continue
+                if entry.get("type") == "file":
+                    if prefix:
+                        entries.append(_normalize_tree_entry(entry, prefix))
+                    else:
+                        entries.append(entry)
+                elif (collect_dirs and entry.get("type") == "directory"
+                      and isinstance(entry.get("path"), str)):
+                    dir_paths.add(entry["path"])
             url = _next_link(response)
-            params = None
+        return "ok"
+
+    if cfg["tree_mode"] == "recursive":
+        status = fetch_pages(
+            _tree_url(repo_type, repo_id),
+            params={"recursive": "true", "expand": "false"},
+        )
         metrics["tree_requests"] += requests_used
         if requests_used:
             metrics["trees_fetched"] += 1
-        return "ok", entries
+        if status == "interrupted":
+            return "interrupted", []
+        if status == "blocked":
+            return "blocked", []
+        return ("truncated" if truncated else "ok"), entries
 
-    response = _request(
-        session, _tree_url(repo_type, repo_id), limiter, running,
-        headers={"Accept": "application/json"},
-    )
-    metrics["tree_requests"] += 1
-    if response.status_code in (401, 403, 404, 410):
+    status = fetch_pages(_tree_url(repo_type, repo_id), collect_dirs=True)
+    if status == "blocked":
+        metrics["tree_requests"] += requests_used
         return "blocked", []
-    if response.status_code != 200:
-        _require_ok(response, "Hugging Face tree " + repo_id)
-    data = _json(response)
-    if not isinstance(data, list):
-        raise HuggingFaceTransientError("unexpected tree response for " + repo_id)
-    entries = []
-    dir_paths = set()
-    for entry in data:
-        if not isinstance(entry, dict):
-            continue
-        if entry.get("type") == "file":
-            entries.append(entry)
-        elif entry.get("type") == "directory" and isinstance(entry.get("path"), str):
-            dir_paths.add(entry["path"])
-    requests_used = 1
+    if status == "interrupted":
+        metrics["tree_requests"] += requests_used
+        return "interrupted", []
     for directory in cfg["priority_dirs"]:
-        if requests_used >= cfg["max_tree_requests_per_repo"]:
-            break
         if directory not in dir_paths:
             continue
-        sub_response = _request(
-            session, _tree_url(repo_type, repo_id, directory), limiter, running,
-            headers={"Accept": "application/json"},
+        if requests_used >= cfg["max_tree_requests_per_repo"]:
+            truncated = True
+            break
+        status = fetch_pages(
+            _tree_url(repo_type, repo_id, directory),
+            collect_dirs=False,
+            prefix=directory,
+            missing_ok=True,
         )
-        requests_used += 1
-        if sub_response.status_code in (401, 403, 404, 410):
-            continue
-        if sub_response.status_code != 200:
-            if sub_response.status_code == 429 or sub_response.status_code >= 500:
-                _require_ok(sub_response, "Hugging Face tree " + repo_id + "/" + directory)
-            continue
-        sub_data = _json(sub_response)
-        if isinstance(sub_data, list):
-            for entry in sub_data:
-                if isinstance(entry, dict) and entry.get("type") == "file":
-                    entries.append(_normalize_tree_entry(entry, directory))
-    metrics["tree_requests"] += requests_used - 1
-    metrics["trees_fetched"] += 1
-    return "ok", entries
-
+        if status == "interrupted":
+            metrics["tree_requests"] += requests_used
+            return "interrupted", []
+        if status == "truncated":
+            truncated = True
+            break
+    metrics["tree_requests"] += requests_used
+    if requests_used:
+        metrics["trees_fetched"] += 1
+    return ("truncated" if truncated else "ok"), entries
 
 def fetch_raw(session, repo_type, repo_id, path, cfg, limiter, running):
     url = (BASE_URL + "/" + RAW_PREFIXES[repo_type]
            + quote(repo_id, safe="/") + "/raw/main/" + quote(path, safe="/"))
     response = _request(session, url, limiter, running, stream=True)
     with response:
-        if response.status_code in (401, 403, 404, 410):
+        if response.status_code in (404, 410):
             return "blocked", None
         if response.status_code != 200:
             _require_ok(response, "Hugging Face raw " + repo_id + "/" + path)
@@ -646,7 +653,7 @@ def is_eligible_file(entry, cfg, repo_type, repo_id):
     path = entry.get("path")
     if not isinstance(path, str) or not path:
         return False
-    if entry.get("lfs") is not None:
+    if cfg.get("skip_lfs", True) and entry.get("lfs") is not None:
         return False
     size = entry.get("size")
     if (not isinstance(size, (int, float)) or isinstance(size, bool)
@@ -710,13 +717,27 @@ def _notebook_text(path, raw_text):
         return raw_text
 
 
+def _hit_file_matches_paste(name, safe_id):
+    if name == safe_id:
+        return True
+    suffix = "_" + safe_id
+    if not name.endswith(suffix):
+        return False
+    label = name[:-len(suffix)]
+    return label in KNOWN_HIT_LABELS or label.startswith("keyword_")
+
+
 def _remove_old_hits(paste_id, safe_id):
     for base in ("data/files_with_passwords/huggingface",
                  "data/otherSensitivePastes/huggingface"):
         if not os.path.isdir(base):
             continue
-        for name in os.listdir(base):
-            if name == safe_id or name.endswith("_" + safe_id):
+        try:
+            names = os.listdir(base)
+        except OSError:
+            continue
+        for name in names:
+            if _hit_file_matches_paste(name, safe_id):
                 try:
                     os.remove(os.path.join(base, name))
                 except OSError:
@@ -752,6 +773,10 @@ def process_repo(session, repo_type, repo_item, cfg, tools, search_terms,
         return 0, 0, 0, False
     if status == "interrupted":
         return 0, 0, 0, True
+    tree_truncated = status == "truncated"
+    if tree_truncated:
+        log("WARN", "Hugging Face " + repo_type + " " + repo_id
+            + " tree truncated at request limit; will retry later")
 
     known_files = state.get_repo_files(repo_type, repo_id)
     eligible = [entry for entry in entries if is_eligible_file(entry, cfg, repo_type, repo_id)]
@@ -774,12 +799,14 @@ def process_repo(session, repo_type, repo_item, cfg, tools, search_terms,
     if deferred:
         selected = selected[:remaining_budget]
     if not selected:
-        state.set_repo(repo_type, repo_id, last_modified, 0)
-        return 0, 0, 0, False
+        if not tree_truncated:
+            state.set_repo(repo_type, repo_id, last_modified, 0)
+        return 0, 0, 0, tree_truncated
 
     newcounter = 0
     hitcounter = 0
     file_requests = 0
+    had_write_failure = False
     for entry in selected:
         if not running[0]:
             return newcounter, hitcounter, file_requests, True
@@ -828,6 +855,7 @@ def process_repo(session, repo_type, repo_item, cfg, tools, search_terms,
         except OSError as e:
             log("ERROR", "Hugging Face write failed for " + paste_id + ": " + str(e))
             metrics["skipped"] += 1
+            had_write_failure = True
             continue
         newcounter += 1
         metrics["fetched"] += 1
@@ -865,10 +893,8 @@ def process_repo(session, repo_type, repo_item, cfg, tools, search_terms,
                     state.add_value(key)
         state.set_file(repo_type, repo_id, path, oid, paste_id)
 
-    if deferred:
+    if deferred or repo_incomplete or tree_truncated or had_write_failure:
         return newcounter, hitcounter, file_requests, True
-    if repo_incomplete:
-        return newcounter, hitcounter, file_requests, False
     state.set_repo(repo_type, repo_id, last_modified, 0)
     return newcounter, hitcounter, file_requests, False
 
@@ -934,10 +960,13 @@ def main():
                 break
             type_items = []
             seen_repo_ids = set()
+            pending_cursors = []
             try:
                 for sort in cfg["list_sorts"]:
-                    for item in fetch_recent_repos(
-                            session, repo_type, sort, cfg, state, limiter, running):
+                    recent_items, next_cursor = fetch_recent_repos(
+                        session, repo_type, sort, cfg, state, limiter, running)
+                    pending_cursors.append((sort, next_cursor))
+                    for item in recent_items:
                         repo_id = item["id"]
                         if repo_id not in seen_repo_ids:
                             seen_repo_ids.add(repo_id)
@@ -969,10 +998,13 @@ def main():
             tm["listed"] = len(type_items)
             log("INFO", "found " + str(len(type_items)) + " recent Hugging Face " + repo_type)
 
+            type_complete = True
             for repo_item in type_items:
                 if not running[0]:
+                    type_complete = False
                     break
                 if processed_files >= cfg["max_files_per_pass"]:
+                    type_complete = False
                     break
                 repo_id = repo_item["id"]
                 last_modified = str(repo_item.get("lastModified") or "")
@@ -992,9 +1024,11 @@ def main():
                     )
                 except HuggingFaceBudgetExceeded:
                     log("WARN", "request budget reached while crawling " + repo_type + " " + repo_id)
+                    type_complete = False
                     stop_early = True
                     break
                 except TransientFetchError as e:
+                    type_complete = False
                     wait = getattr(e, "retry_after", None) or backoff
                     wait = min(max(1, wait), cfg["backoff_max"])
                     log("WARN", "Hugging Face " + repo_type + " " + repo_id + ": " + str(e)
@@ -1003,6 +1037,7 @@ def main():
                     backoff = min(max(backoff, wait) * 2, cfg["backoff_max"])
                     continue
                 except Exception as e:
+                    type_complete = False
                     log("ERROR", "Hugging Face " + repo_type + " " + repo_id + " failed: " + str(e))
                     continue
                 newcounter += crawled
@@ -1010,9 +1045,13 @@ def main():
                 processed_files += requests_made
                 backoff = 5
                 if deferred:
+                    type_complete = False
                     stop_early = True
                     break
                 _random_sleep(cfg["repo_sleep"], running)
+            if type_complete:
+                for sort, next_cursor in pending_cursors:
+                    state.set_cursor(repo_type, sort, next_cursor)
 
         if not running[0]:
             break

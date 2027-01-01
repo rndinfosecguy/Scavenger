@@ -4,6 +4,7 @@ import sys, os; sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspa
 import json
 import os
 import random
+import re
 import string
 import time
 
@@ -36,6 +37,7 @@ if API_KEY:
 
 tried = DatabaseTracker("logs/tracker.db", table="tried_pastesio")
 CHARS = string.ascii_letters + string.digits
+PASTE_ID_RE = re.compile(r'^[A-Za-z0-9_.-]+$')
 ARCHIVE_CHECK_INTERVAL = 300
 last_archive_check = 0.0
 
@@ -57,6 +59,10 @@ def handle(response):
     if response.status_code == 200:
         data = response.json()
         paste_id = data["success"]["slug"]
+        if (not isinstance(paste_id, str) or not PASTE_ID_RE.match(paste_id)
+                or paste_id in (".", "..")):
+            log("WARN", "skipping unsupported pastes.io slug " + repr(paste_id))
+            return True
         pastepath = "data/raw_pastes/pastesio/" + paste_id
         if os.path.exists(pastepath):
             return True

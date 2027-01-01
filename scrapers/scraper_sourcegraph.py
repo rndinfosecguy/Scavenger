@@ -10,9 +10,10 @@ from urllib.parse import quote
 
 import requests
 from classes.utility import (
-    DEFAULT_UA, MIN_CONFIDENCE_BY_SOURCE, DatabaseTracker, ScavUtility, banner,
-    divider, log, mark_crawled, mark_primary_detections, save_paste, setup_signals,
-    disk_space_ok, log_startup_storage_notice, maybe_apply_retention,
+    DEFAULT_UA, MIN_CONFIDENCE_BY_SOURCE, DatabaseTracker, ScavUtility,
+    TransientFetchError, banner, divider, log, mark_crawled,
+    mark_primary_detections, save_paste, setup_signals, disk_space_ok,
+    log_startup_storage_notice, maybe_apply_retention,
 )
 
 CONFIG_PATH = "configs/code_search.json"
@@ -186,8 +187,12 @@ def fetch_content(session, result, max_file_bytes):
     fallback = result["snippet"]
     try:
         with session.get(_raw_url(result), stream=True, timeout=(10, 30)) as response:
-            if response.status_code != 200:
+            if response.status_code in (404, 410):
                 return fallback
+            if response.status_code != 200:
+                raise TransientFetchError(
+                    "Sourcegraph raw returned HTTP " + str(response.status_code)
+                )
             chunks = []
             total = 0
             for chunk in response.iter_content(chunk_size=8192):
@@ -198,8 +203,8 @@ def fetch_content(session, result, max_file_bytes):
                     return fallback
                 chunks.append(chunk)
             data = b"".join(chunks)
-    except requests.exceptions.RequestException:
-        return fallback
+    except requests.exceptions.RequestException as e:
+        raise TransientFetchError("Sourcegraph raw request failed: " + str(e))
     if b"\x00" in data[:512]:
         return fallback
     return data.decode("utf-8", errors="replace") or fallback
@@ -246,6 +251,7 @@ def main():
         newcounter = 0
         hitcounter = 0
         queries_ok = 0
+        disk_blocked = False
 
         for query in cfg["queries"]:
             if not running[0]:
@@ -289,11 +295,13 @@ def main():
                 if tracked.has(paste_id):
                     continue
                 if not disk_space_ok("sourcegraph " + result["path"]):
+                    disk_blocked = True
                     break
                 log("INFO", "crawling sourcegraph " + result["repository"] + " " + result["path"])
                 try:
                     content = fetch_content(session, result, cfg["max_file_bytes"])
                     if not disk_space_ok("sourcegraph " + result["path"], len(content)):
+                        disk_blocked = True
                         break
                     pastepath = "data/raw_pastes/sourcegraph/" + safe_id
                     with open(pastepath, "w", encoding="utf-8", errors="replace") as f:
@@ -328,13 +336,22 @@ def main():
                             for key in fresh_keys:
                                 seen_values.add(key)
                     tracked.add(paste_id)
+                except TransientFetchError as e:
+                    log("WARN", "sourcegraph " + result["path"]
+                        + " transient failure: " + str(e) + " - will retry")
                 except Exception as e:
                     log("ERROR", "sourcegraph " + result["path"] + " failed: " + str(e))
                 _random_sleep(cfg["item_sleep"], running)
 
+            if disk_blocked:
+                break
             if running[0]:
                 _random_sleep(cfg["query_sleep"], running)
 
+        if disk_blocked:
+            log("WARN", "pass paused — disk space below minimum; retrying later")
+            _sleep(60, running)
+            continue
         if not running[0]:
             break
         if queries_ok == 0:

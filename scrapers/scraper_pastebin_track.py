@@ -42,8 +42,12 @@ while running[0]:
     except OSError:
         pass
 
-    with open("configs/users.txt", "r") as f:
-        relevantUsers = [line.strip() for line in f if line.strip()]
+    try:
+        with open("configs/users.txt", "r") as f:
+            relevantUsers = [line.strip() for line in f if line.strip()]
+    except OSError as e:
+        log("WARN", "cannot read configs/users.txt: " + str(e))
+        relevantUsers = []
 
     divider("track round " + str(iterator))
     iterator += 1
@@ -62,8 +66,9 @@ while running[0]:
 
     log("INFO", "tracking " + str(len(relevantUsers)) + " user(s): " + ", ".join(relevantUsers))
 
+    disk_blocked = False
     for user in relevantUsers:
-        if not running[0]:
+        if not running[0] or disk_blocked:
             break
         try:
             log("INFO", "checking user '" + user + "'")
@@ -88,8 +93,8 @@ while running[0]:
                     continue
 
                 if not disk_space_ok("pastebin " + paste_id):
-                    time.sleep(60)
-                    continue
+                    disk_blocked = True
+                    break
                 log("INFO", "crawling " + paste_id)
                 try:
                     curPaste = session.get("https://pastebin.com/raw/" + paste_id, timeout=10)
@@ -103,8 +108,8 @@ while running[0]:
                         continue
                     pastecontent = curPaste.content.decode('utf-8', errors='replace')
                     if not disk_space_ok("pastebin " + paste_id, len(curPaste.content)):
-                        time.sleep(60)
-                        continue
+                        disk_blocked = True
+                        break
 
                     pastepath = "data/raw_pastes/pastebin/" + paste_id
                     with open(pastepath, "wb") as f:
@@ -119,6 +124,8 @@ while running[0]:
                     log("ERROR", paste_id + " failed: " + str(e))
                     continue
 
+            if disk_blocked:
+                break
             if existsCounter:
                 log("WARN", "skipped " + str(existsCounter) + " already-crawled pastes for user '" + user + "'")
             panel("user '" + user + "'",
@@ -128,6 +135,10 @@ while running[0]:
         except Exception as e:
             log("ERROR", "user '" + user + "' failed: " + str(e))
 
+    if disk_blocked:
+        log("WARN", "pass paused — disk space below minimum; retrying later")
+        time.sleep(60)
+        continue
     if running[0]:
         mark_crawled("pastebin")
         log("INFO", "sleeping 3h before the next round")

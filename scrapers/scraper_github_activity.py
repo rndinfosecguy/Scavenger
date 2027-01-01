@@ -112,6 +112,26 @@ class GitHubBudgetExceeded(Exception):
     pass
 
 
+class GitHubPermanentError(Exception):
+    pass
+
+
+def _next_link(response):
+    link = response.headers.get("Link") or ""
+    for part in link.split(","):
+        match = re.search(r'<([^>]+)>\s*;\s*rel="?next"?', part)
+        if match:
+            return match.group(1)
+    return None
+
+
+def _truncate_utf8(text, max_bytes):
+    encoded = text.encode("utf-8", errors="replace")
+    if len(encoded) <= max_bytes:
+        return text
+    return encoded[:max_bytes].decode("utf-8", errors="ignore")
+
+
 class GitHubRateLimiter:
     def __init__(self, cfg, running):
         self.cfg = cfg
@@ -198,6 +218,8 @@ def _check_response(response, what):
     status = response.status_code
     if status == 200:
         return
+    if status in (400, 404, 410, 422):
+        raise GitHubPermanentError(what + " returned HTTP " + str(status))
     if status in (401, 403) and response.headers.get("X-RateLimit-Remaining") == "0":
         raise GitHubTransientError(what + " rate limited", _retry_after(response))
     if status == 429 or status >= 500:
@@ -207,7 +229,7 @@ def _check_response(response, what):
     raise GitHubTransientError(what + " returned HTTP " + str(status), _retry_after(response))
 
 
-def _api_get_json(session, path, limiter, running, resource="core", params=None, headers=None, allow_not_found=True):
+def _api_get_json(session, path, limiter, running, resource="core", params=None, headers=None, allow_not_found=False):
     response = _request(
         session, API_BASE + path, limiter, running, resource=resource,
         params=params, headers=headers or _headers(),
@@ -235,13 +257,15 @@ def fetch_events(session, cfg, limiter, running):
     return events[:cfg["max_events"]]
 
 
-def fetch_commit(session, repo, sha, limiter, running):
+def fetch_commit(session, repo, sha, limiter, running, cfg):
     path = "/repos/" + quote(repo, safe="/") + "/commits/" + quote(sha, safe="")
-    data = _api_get_json(session, path, limiter, running, resource="core")
+    data = _api_get_json(
+        session, path, limiter, running, resource="core", allow_not_found=True
+    )
     if not isinstance(data, dict):
         return None
     patches = []
-    for item in (data.get("files") or [])[:10000]:
+    for item in (data.get("files") or [])[:cfg["max_files_per_commit"]]:
         if not isinstance(item, dict):
             continue
         patch = item.get("patch")
@@ -279,13 +303,31 @@ def search_issues(session, query, cfg, limiter, running):
 
 def fetch_issue_comments(session, repo, number, limiter, running):
     path = "/repos/" + quote(repo, safe="/") + "/issues/" + str(number) + "/comments"
-    data = _api_get_json(
-        session, path, limiter, running, resource="core",
-        params={"per_page": 100}, headers=_headers(),
-    )
-    if not isinstance(data, list):
-        return []
-    return [item.get("body") for item in data if isinstance(item, dict) and isinstance(item.get("body"), str)]
+    url = API_BASE + path
+    params = {"per_page": 100}
+    comments = []
+    for _page in range(10):
+        response = _request(
+            session, url, limiter, running, resource="core",
+            params=params, headers=_headers(),
+        )
+        if response.status_code in (404, 410):
+            return comments
+        if response.status_code != 200:
+            _check_response(response, "GitHub issue comments")
+        data = _json(response)
+        if not isinstance(data, list):
+            break
+        comments.extend(
+            item.get("body") for item in data
+            if isinstance(item, dict) and isinstance(item.get("body"), str)
+        )
+        next_url = _next_link(response)
+        if not next_url:
+            break
+        url = next_url
+        params = None
+    return comments
 
 
 def search_code(session, query, cfg, limiter, running):
@@ -310,10 +352,10 @@ def fetch_raw_text(session, repo, sha, path, cfg, limiter, running):
            + "/" + quote(path, safe="/"))
     response = _request(session, url, limiter, running, resource="raw", stream=True)
     with response:
-        if response.status_code in (401, 403, 404, 410):
+        if response.status_code in (404, 410):
             return "blocked", None
         if response.status_code != 200:
-            raise GitHubTransientError("GitHub raw returned HTTP " + str(response.status_code))
+            _check_response(response, "GitHub raw")
         length = response.headers.get("Content-Length")
         if length and length.isdigit() and int(length) > cfg["max_file_bytes"]:
             return "too_large", None
@@ -345,14 +387,16 @@ def _safe_paste_id(paste_id):
 def save_activity_item(paste_id, content, tools, search_terms, tracked, seen_values, metrics, max_file_bytes):
     safe_id = _safe_paste_id(paste_id)
     if not safe_id:
-        log("INFO", "skipping unsupported GitHub activity ID " + paste_id)
+        log("INFO", "skipping unsupported GitHub activity ID " + str(paste_id))
+        if paste_id:
+            tracked.add(paste_id)
         return 0
     if tracked.has(paste_id):
         return 0
     if not isinstance(content, str) or not content.strip():
         tracked.add(paste_id)
         return 0
-    content = content[:max_file_bytes]
+    content = _truncate_utf8(content, max_file_bytes)
     detections = tools.analyze_detections(
         content.splitlines(),
         search_terms,
@@ -372,7 +416,8 @@ def save_activity_item(paste_id, content, tools, search_terms, tracked, seen_val
             fresh_keys.add(key)
         fresh.append(detection)
     pastepath = "data/raw_pastes/github_activity/" + safe_id
-    if not disk_space_ok("github_activity " + paste_id, len(content)):
+    if not disk_space_ok("github_activity " + paste_id,
+                         len(content.encode("utf-8", errors="replace"))):
         return 0
     try:
         with open(pastepath, "w", encoding="utf-8", errors="replace") as f:
@@ -493,11 +538,15 @@ def main():
                     commits_processed += 1
                     log("INFO", "crawling github_activity " + key)
                     try:
-                        content = fetch_commit(session, repo, sha, limiter, running)
+                        content = fetch_commit(session, repo, sha, limiter, running, cfg)
                     except GitHubBudgetExceeded:
                         log("WARN", "request budget reached while fetching GitHub commit")
                         stop_early = True
                         break
+                    except GitHubPermanentError as e:
+                        log("WARN", "GitHub commit " + key + " permanently skipped: " + str(e))
+                        tracked.add(key)
+                        continue
                     except TransientFetchError as e:
                         backoff = _handle_transient(e, backoff, cfg, running,
                                                     "GitHub commit " + key)
@@ -506,14 +555,20 @@ def main():
                         tracked.add(key)
                         continue
                     metrics["commits"] += 1
-                    save_activity_item(
-                        key, content, tools, search_terms, tracked, seen_values,
-                        metrics, cfg["max_file_bytes"],
-                    )
+                    try:
+                        save_activity_item(
+                            key, content, tools, search_terms, tracked, seen_values,
+                            metrics, cfg["max_file_bytes"],
+                        )
+                    except Exception as e:
+                        log("ERROR", "GitHub activity commit save failed for " + key + ": " + str(e))
+                        continue
                     backoff = 5
         except GitHubBudgetExceeded:
             log("WARN", "request budget reached while fetching GitHub events")
             stop_early = True
+        except GitHubPermanentError as e:
+            log("WARN", "GitHub events permanently unavailable: " + str(e))
         except TransientFetchError as e:
             backoff = _handle_transient(e, backoff, cfg, running, "GitHub events")
 
@@ -529,6 +584,9 @@ def main():
                     log("WARN", "request budget reached during GitHub issue search")
                     stop_early = True
                     break
+                except GitHubPermanentError as e:
+                    log("WARN", "GitHub issue search query skipped: " + str(e))
+                    continue
                 except TransientFetchError as e:
                     backoff = _handle_transient(e, backoff, cfg, running,
                                                 "GitHub issue search")
@@ -563,16 +621,24 @@ def main():
                             log("WARN", "request budget reached while fetching GitHub issue comments")
                             stop_early = True
                             break
+                        except GitHubPermanentError as e:
+                            log("WARN", "GitHub issue " + paste_id + " comments permanently unavailable: " + str(e))
+                            continue
                         except TransientFetchError as e:
                             backoff = _handle_transient(e, backoff, cfg, running,
                                                         "GitHub issue comments")
+                            continue
                     content = "\n".join(part for part in parts if isinstance(part, str))
                     log("INFO", "crawling github_activity " + paste_id)
                     metrics["issues"] += 1
-                    save_activity_item(
-                        paste_id, content, tools, search_terms, tracked, seen_values,
-                        metrics, cfg["max_file_bytes"],
-                    )
+                    try:
+                        save_activity_item(
+                            paste_id, content, tools, search_terms, tracked, seen_values,
+                            metrics, cfg["max_file_bytes"],
+                        )
+                    except Exception as e:
+                        log("ERROR", "GitHub activity issue save failed for " + paste_id + ": " + str(e))
+                        continue
                     backoff = 5
 
         # 3) Optional code search (token required)
@@ -590,6 +656,9 @@ def main():
                         log("WARN", "request budget reached during GitHub code search")
                         stop_early = True
                         break
+                    except GitHubPermanentError as e:
+                        log("WARN", "GitHub code search query skipped: " + str(e))
+                        continue
                     except TransientFetchError as e:
                         backoff = _handle_transient(e, backoff, cfg, running,
                                                     "GitHub code search")
@@ -614,6 +683,10 @@ def main():
                             log("WARN", "request budget reached while fetching GitHub raw file")
                             stop_early = True
                             break
+                        except GitHubPermanentError as e:
+                            log("WARN", "GitHub raw " + paste_id + " permanently skipped: " + str(e))
+                            tracked.add(paste_id)
+                            continue
                         except TransientFetchError as e:
                             backoff = _handle_transient(e, backoff, cfg, running,
                                                         "GitHub raw " + paste_id)
@@ -623,10 +696,14 @@ def main():
                             continue
                         log("INFO", "crawling github_activity " + paste_id)
                         metrics["code"] += 1
-                        save_activity_item(
-                            paste_id, text, tools, search_terms, tracked, seen_values,
-                            metrics, cfg["max_file_bytes"],
-                        )
+                        try:
+                            save_activity_item(
+                                paste_id, text, tools, search_terms, tracked, seen_values,
+                                metrics, cfg["max_file_bytes"],
+                            )
+                        except Exception as e:
+                            log("ERROR", "GitHub activity code save failed for " + paste_id + ": " + str(e))
+                            continue
                         backoff = 5
 
         if not running[0]:
