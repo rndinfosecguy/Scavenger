@@ -1,5 +1,18 @@
 # Changelog
 
+## 3.21.2 — 2027-01-01
+
+### Fixed
+- **Dashboard scan resilience** — malformed hit filenames and files disappearing or becoming unreadable during scans no longer break dashboard rendering or backfill.
+- **Backfill reliability** — locked or failed backfill attempts now use a retry cooldown, completed backfills clear cached detection/activity data, `/api/activity` triggers legacy backfill, and read-only checks avoid creating SQLite/tracker files.
+- **Dashboard routing and logging** — query strings and trailing slashes are accepted consistently; control/ANSI characters are sanitized from request logs; paste.gg recent links use the anonymous paste URL.
+- **Last-crawled handling** — unreadable timestamp files and future timestamps no longer cause errors or false “active” status.
+- **Archive counting** — archive scans skip directories/symlinks and tolerate archive directory read errors.
+- **Dashboard TLS certificate** — certificate generation now creates `logs/`, installs the certificate atomically, reports openssl failures cleanly, and no longer crashes with `FileNotFoundError` on a fresh checkout.
+
+### Changed
+- **CLI, editor, and setup safety** — editor flags can no longer be combined, editor launch falls back from `vi` to `vim` with failure reporting, backfill script failures return nonzero exit codes, and `setup.sh` aborts if a storage directory cannot be created.
+
 ## 3.21.1 — 2026-12-28
 
 ### Changed

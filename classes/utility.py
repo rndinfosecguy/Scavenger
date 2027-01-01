@@ -1025,7 +1025,10 @@ def _split_huggingface_entry(entry):
     )
     if match:
         return match.group(1), match.group(2).replace("--", "/")
-    return entry.rsplit("_", 1)
+    parts = entry.rsplit("_", 1)
+    if len(parts) == 2:
+        return parts[0], parts[1]
+    return entry, entry
 
 
 def _split_github_activity_entry(entry):
@@ -1043,7 +1046,10 @@ def _split_github_activity_entry(entry):
     )
     if match:
         return match.group(1), match.group(2).replace("--", "/")
-    return entry.rsplit("_", 1)
+    parts = entry.rsplit("_", 1)
+    if len(parts) == 2:
+        return parts[0], parts[1]
+    return entry, entry
 
 
 def _backfill_into(store, tools, search_terms, verbose=True):
@@ -1064,6 +1070,9 @@ def _backfill_into(store, tools, search_terms, verbose=True):
             try:
                 entries = os.listdir(directory)
             except FileNotFoundError:
+                continue
+            except OSError as e:
+                log("WARN", "cannot list " + directory + ": " + str(e))
                 continue
 
             for entry in entries:
@@ -1090,8 +1099,11 @@ def _backfill_into(store, tools, search_terms, verbose=True):
                         if match:
                             file_label, safe_id = match.groups()
                             paste_id = _decode_sourcegraph_safe_id(safe_id)
-                        else:
+                        elif "_" in entry:
                             file_label, paste_id = entry.rsplit("_", 1)
+                        else:
+                            file_label = entry
+                            paste_id = entry
                     elif source == "huggingface":
                         file_label, paste_id = _split_huggingface_entry(entry)
                     elif source == "github_activity":

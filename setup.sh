@@ -163,9 +163,13 @@ echo "==> Ensuring storage folders exist"
 CREATED=0
 for d in $DIRS; do
     if [ ! -d "$d" ]; then
-        mkdir -p "$d"
-        echo "created: $d/"
-        CREATED=$((CREATED + 1))
+        if mkdir -p "$d"; then
+            echo "created: $d/"
+            CREATED=$((CREATED + 1))
+        else
+            echo "ERROR: failed to create $d/"
+            exit 1
+        fi
     fi
 done
 if [ "$CREATED" -gt 0 ]; then

@@ -13,14 +13,19 @@ from classes.utility import DETECTION_DB, backfill_detection_index, log
 
 
 def main():
-    result = backfill_detection_index()
+    try:
+        result = backfill_detection_index()
+    except Exception as e:
+        log("ERROR", "detection backfill failed: " + str(e))
+        return 1
     if result is None:
         log("WARN", "detection backfill is already running - skipping")
-        return
+        return 1
     files_seen, rows_written = result
     log("OK", "backfilled " + str(files_seen) + " file(s), wrote " + str(rows_written)
         + " detection row(s) into " + DETECTION_DB)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

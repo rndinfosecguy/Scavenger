@@ -92,7 +92,7 @@ SOURCE_URLS = {
     "pastecode": "https://pastecode.io/s/",
     "gitlab": "https://gitlab.com/-/snippets/",
     "ideone": "https://ideone.com/",
-    "pastegg": "https://paste.gg/",
+    "pastegg": "https://paste.gg/p/anonymous/",
     "sourcegraph": "https://sourcegraph.com/",
     "huggingface": "https://huggingface.co/",
     "github_activity": "https://github.com/",
@@ -156,6 +156,23 @@ _scan_lock = threading.Lock()
 _backfill_checked = False
 _backfill_check_lock = threading.Lock()
 _backfill_thread = None
+_BACKFILL_RETRY_SECONDS = 60
+_backfill_next_attempt = 0.0
+
+
+def _route_path(raw_path):
+    path = urlsplit(raw_path).path
+    if path != "/":
+        path = path.rstrip("/")
+    return path or "/"
+
+
+def _sanitize_log_text(value):
+    return re.sub(
+        r'[\x00-\x1f\x7f]',
+        lambda match: "\\x%02x" % ord(match.group(0)),
+        str(value),
+    )
 
 
 def _cached(key, builder, ttl=None):
@@ -174,14 +191,26 @@ def _cached(key, builder, ttl=None):
 def count_files(path):
     try:
         return len([f for f in os.listdir(path) if os.path.isfile(os.path.join(path, f))])
-    except FileNotFoundError:
+    except OSError:
         return 0
 
 
+def _open_detection_db_readonly():
+    conn = sqlite3.connect("file:" + DETECTION_DB + "?mode=ro", uri=True, timeout=5)
+    conn.execute("PRAGMA busy_timeout = 5000")
+    return conn
+
+
 def count_pastesio_attempts():
+    path = "logs/tracker.db"
+    if not os.path.exists(path):
+        return 0
     try:
-        with sqlite3.connect("logs/tracker.db") as conn:
+        conn = sqlite3.connect("file:" + path + "?mode=ro", uri=True, timeout=5)
+        try:
             return conn.execute("SELECT COUNT(*) FROM tried_pastesio").fetchone()[0]
+        finally:
+            conn.close()
     except Exception:
         return 0
 
@@ -192,13 +221,19 @@ def count_archived(source, per_archive=ARCHIVE_THRESHOLD):
     legacy = 0
     try:
         entries = os.listdir("archive")
-    except FileNotFoundError:
+    except OSError:
         return 0
     for f in entries:
         if not (f.startswith(source + "_") and f.endswith(".zip")):
             continue
         if any(other != source and len(other) > len(source)
                and f.startswith(other + "_") for other in SOURCES):
+            continue
+        path = os.path.join("archive", f)
+        try:
+            if not os.path.isfile(path) or os.path.islink(path):
+                continue
+        except OSError:
             continue
         m = re.search(r'_n(\d+)(?:_\d+)?\.zip$', f)
         if m:
@@ -211,9 +246,11 @@ def count_archived(source, per_archive=ARCHIVE_THRESHOLD):
 def get_last_crawled(source):
     """Read the last-crawled timestamp file and return (timestamp, short_display)."""
     try:
-        with open("logs/" + source + "_last_crawled.txt") as f:
+        with open("logs/" + source + "_last_crawled.txt", encoding="utf-8") as f:
             ts = float(f.read().strip())
         elapsed = time.time() - ts
+        if elapsed < 0:
+            return (ts, "clock skew")
         if elapsed < 60:
             return (ts, "just now")
         elif elapsed < 3600:
@@ -230,7 +267,7 @@ def get_last_crawled(source):
             years = int(elapsed // YEAR_SECONDS)
             days = int((elapsed % YEAR_SECONDS) // 86400)
             return (ts, str(years) + "y " + str(days) + "d ago")
-    except (FileNotFoundError, ValueError):
+    except (OSError, ValueError, UnicodeError, OverflowError):
         return (0, "never")
 
 
@@ -239,7 +276,10 @@ def source_status(source):
     ts, _ = get_last_crawled(source)
     if ts == 0:
         return "unknown"
-    return "active" if (time.time() - ts) < 3600 else "stale"
+    elapsed = time.time() - ts
+    if elapsed < 0:
+        return "unknown"
+    return "active" if elapsed < 3600 else "stale"
 
 
 def source_is_online(source):
@@ -254,8 +294,12 @@ def _scan_detections():
         for key, fixed_label in (("passwords", "email:password"), ("sensitive", None)):
             directory = DATA_DIRS[key] + "/" + source
             try:
-                for f in os.listdir(directory):
-                    path = os.path.join(directory, f)
+                names = os.listdir(directory)
+            except OSError:
+                continue
+            for f in names:
+                path = os.path.join(directory, f)
+                try:
                     if not os.path.isfile(path):
                         continue
                     if fixed_label:
@@ -273,8 +317,11 @@ def _scan_detections():
                             if match:
                                 label, safe_id = match.groups()
                                 paste_id = _decode_sourcegraph_safe_id(safe_id)
-                            else:
+                            elif "_" in f:
                                 label, paste_id = f.rsplit("_", 1)
+                            else:
+                                label = f
+                                paste_id = f
                         elif source == "huggingface":
                             label, paste_id = _split_huggingface_entry(f)
                         elif source == "github_activity":
@@ -286,9 +333,10 @@ def _scan_detections():
                             paste_id = f
                         if not label:
                             label = f
-                    entries.append((os.path.getmtime(path), source, label, f, paste_id))
-            except FileNotFoundError:
-                pass
+                    mtime = os.path.getmtime(path)
+                except (OSError, ValueError, TypeError):
+                    continue
+                entries.append((mtime, source, label, f, paste_id))
     return entries
 
 
@@ -300,22 +348,32 @@ def _backfill_marker_set():
     if not os.path.exists(DETECTION_DB):
         return False
     try:
-        store = DetectionStore(DETECTION_DB)
+        conn = _open_detection_db_readonly()
         try:
-            return bool(store.get_meta("backfilled_at"))
+            row = conn.execute(
+                "SELECT value FROM meta WHERE key = ?", ("backfilled_at",)
+            ).fetchone()
+            return bool(row and row[0])
         finally:
-            store.close()
+            conn.close()
     except Exception:
         return False
 
 
 def _run_backfill_thread():
-    global _backfill_checked
+    global _backfill_checked, _backfill_next_attempt
     try:
         if ensure_detection_backfill():
             _backfill_checked = True
+            _backfill_next_attempt = 0.0
+        else:
+            _backfill_next_attempt = time.time() + _BACKFILL_RETRY_SECONDS
     except Exception as e:
+        _backfill_next_attempt = time.time() + _BACKFILL_RETRY_SECONDS
         utility_log("WARN", "detection backfill failed: " + str(e))
+    finally:
+        with _scan_lock:
+            _scan_cache.clear()
 
 
 def _ensure_detection_index():
@@ -328,6 +386,8 @@ def _ensure_detection_index():
         if _backfill_marker_set():
             _backfill_checked = True
             return True
+        if time.time() < _backfill_next_attempt:
+            return False
         if _backfill_thread is None or not _backfill_thread.is_alive():
             _backfill_thread = threading.Thread(target=_run_backfill_thread, daemon=True)
             _backfill_thread.start()
@@ -340,15 +400,26 @@ def _query_detection_db(kind, limit):
             return None
         if not os.path.exists(DETECTION_DB):
             return None
-        store = DetectionStore(DETECTION_DB)
+        conn = _open_detection_db_readonly()
         try:
-            if not store.has_rows():
+            if conn.execute("SELECT 1 FROM detections LIMIT 1").fetchone() is None:
                 return None
             if kind == "top":
-                return store.top_types(limit)
-            return store.recent(limit)
+                rows = conn.execute(
+                    "SELECT label, COUNT(*) AS count FROM detections "
+                    "WHERE is_primary = 1 GROUP BY label "
+                    "ORDER BY count DESC, label ASC LIMIT ?",
+                    (int(limit),),
+                ).fetchall()
+                return [(label, count) for label, count in rows]
+            return conn.execute(
+                "SELECT detected_at, source, label, severity, confidence, paste_id "
+                "FROM detections WHERE is_primary = 1 "
+                "ORDER BY detected_at DESC LIMIT ?",
+                (int(limit),),
+            ).fetchall()
         finally:
-            store.close()
+            conn.close()
     except Exception:
         return None
 
@@ -370,16 +441,16 @@ def collect_top_total():
             return None
         if not os.path.exists(DETECTION_DB):
             return None
-        store = DetectionStore(DETECTION_DB)
+        conn = _open_detection_db_readonly()
         try:
-            if not store.has_rows():
+            if conn.execute("SELECT 1 FROM detections LIMIT 1").fetchone() is None:
                 return None
-            row = store.conn.execute(
+            row = conn.execute(
                 "SELECT COUNT(*) FROM detections WHERE is_primary = 1"
             ).fetchone()
             return int(row[0]) if row else 0
         finally:
-            store.close()
+            conn.close()
     except Exception:
         return None
 
@@ -2581,7 +2652,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         self.close_connection = True
-        if self.path == "/":
+        route = _route_path(self.path)
+        if route == "/":
             page = build_page()
             self.send_response(200)
             self.send_header("Connection", "close")
@@ -2590,16 +2662,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(page.encode("utf-8"))))
             self.end_headers()
             self.wfile.write(page.encode("utf-8"))
-        elif self.path == "/api/stats":
+        elif route == "/api/stats":
             self._serve_stats()
-        elif self.path.startswith("/api/activity"):
-            parsed = urlsplit(self.path)
-            if parsed.path == "/api/activity":
-                self._serve_activity()
-            else:
-                self.send_response(404)
-                self.end_headers()
-        elif self.path.startswith("/scavenger_logo."):
+        elif route == "/api/activity":
+            self._serve_activity()
+        elif route.startswith("/scavenger_logo."):
             # Serve the logo from a fixed path - no user input involved
             logo = "scavenger_logo.png"
             if os.path.exists(logo):
@@ -2620,10 +2687,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
         ts = datetime.datetime.now().strftime("%H:%M:%S")
-        print(ts + " " + fmt % args)
+        print(ts + " " + _sanitize_log_text(fmt % args))
 
     def _serve_activity(self):
         """Serve the default 30-day daily distinct-paste detection activity."""
+        _ensure_detection_index()
         self._send_activity_json(200, collect_activity())
 
     def _send_activity_json(self, status, payload):
@@ -2722,14 +2790,58 @@ class _SSLServer(socketserver.ThreadingTCPServer):
             raise OSError("SSL handshake failed")
 
 
+def _ensure_dashboard_cert(cert="logs/dashboard.pem"):
+    """Create the dashboard's TLS certificate, including its parent directory."""
+    parent = os.path.dirname(cert)
+    if parent:
+        try:
+            os.makedirs(parent, exist_ok=True)
+        except OSError as e:
+            print("dashboard: cannot create certificate directory " + parent + ": " + str(e))
+            return False
+    if os.path.exists(cert):
+        return True
+    tmp = cert + ".tmp." + str(os.getpid())
+    try:
+        result = subprocess.run([
+            "openssl", "req", "-x509", "-newkey", "rsa:2048",
+            "-keyout", tmp, "-out", tmp, "-days", "3650", "-nodes",
+            "-subj", "/CN=localhost",
+        ], capture_output=True, text=True)
+    except FileNotFoundError:
+        print("dashboard: openssl not found; install openssl to create " + cert)
+        return False
+    except OSError as e:
+        print("dashboard: failed to launch openssl: " + str(e))
+        return False
+    if result.returncode != 0 or not os.path.exists(tmp):
+        detail = (result.stderr or result.stdout or "").strip()
+        message = "dashboard: failed to create TLS certificate"
+        if detail:
+            message += ": " + detail
+        print(message)
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        return False
+    try:
+        os.replace(tmp, cert)
+    except OSError as e:
+        print("dashboard: failed to install TLS certificate: " + str(e))
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        return False
+    return True
+
+
 def _run():
     cert = "logs/dashboard.pem"
-    if not os.path.exists(cert):
-        subprocess.run([
-            "openssl", "req", "-x509", "-newkey", "rsa:2048", "-keyout", cert,
-            "-out", cert, "-days", "3650", "-nodes",
-            "-subj", "/CN=localhost",
-        ], capture_output=True)
+    if not _ensure_dashboard_cert(cert):
+        print("dashboard: cannot start HTTPS without a TLS certificate")
+        raise SystemExit(1)
 
     httpd = _SSLServer((HOST, PORT), Handler, cert)
 

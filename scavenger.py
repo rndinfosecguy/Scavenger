@@ -2,6 +2,7 @@ import argparse
 import os
 import re
 import shlex
+import shutil
 import ssl
 import subprocess
 import sys
@@ -419,10 +420,22 @@ def _stop_sessions(records):
 
 def _edit_file(filepath, label):
     from classes.utility import log
-    subprocess.run(["vi", filepath])
+    editor = shutil.which("vi") or shutil.which("vim")
+    if not editor:
+        log("ERROR", "no editor found (install vi or vim)")
+        return False
+    try:
+        result = subprocess.run([editor, filepath])
+    except OSError as e:
+        log("ERROR", "failed to launch editor: " + str(e))
+        return False
+    if result.returncode != 0:
+        log("ERROR", label + " editor exited with status " + str(result.returncode))
+        return False
     if label == "edit-search":
         _validate_search_terms()
     log("WARN", label + " changed - will be picked up automatically on the next pass")
+    return True
 
 
 def _validate_search_terms():
@@ -672,7 +685,17 @@ def main():
         _show_panel()
         sys.exit(0)
 
-    # Editors cannot be combined with other flags
+    # Editors cannot be combined with other flags or with each other
+    selected_editors = [
+        (flag, name) for flag, name, *_ in EDITORS
+        if getattr(args, name.replace("-", "_"))
+    ]
+    if len(selected_editors) > 1:
+        from classes.utility import log
+        log("ERROR", "editor flags cannot be combined: " + ", ".join(
+            "-" + flag + "/--" + name for flag, name in selected_editors
+        ))
+        sys.exit(1)
     if any_editor and (any_scraper or any_utility or operation):
         from classes.utility import log
         for flag, name, *_ in EDITORS:
