@@ -153,6 +153,7 @@ DATA_DIRS = {
 
 _scan_cache = {}
 _scan_lock = threading.Lock()
+_cache_inflight = {}
 _backfill_checked = False
 _backfill_check_lock = threading.Lock()
 _backfill_thread = None
@@ -177,23 +178,41 @@ def _sanitize_log_text(value):
 
 def _cached(key, builder, ttl=None):
     """Return a cached builder result until the cache TTL expires."""
-    now = time.monotonic()
-    with _scan_lock:
-        hit = _scan_cache.get(key)
-        if hit and now < hit[0]:
-            return hit[1]
-    value = builder()
-    with _scan_lock:
-        _scan_cache[key] = (now + (CACHE_TTL if ttl is None else ttl), value)
-    return value
-
+    ttl = CACHE_TTL if ttl is None else ttl
+    while True:
+        now = time.monotonic()
+        with _scan_lock:
+            hit = _scan_cache.get(key)
+            if hit and now < hit[0]:
+                return hit[1]
+            event = _cache_inflight.get(key)
+            if event is None:
+                event = threading.Event()
+                _cache_inflight[key] = event
+                owner = True
+            else:
+                owner = False
+        if owner:
+            try:
+                value = builder()
+            except BaseException:
+                with _scan_lock:
+                    _cache_inflight.pop(key, None)
+                event.set()
+                raise
+            with _scan_lock:
+                _scan_cache[key] = (time.monotonic() + ttl, value)
+                _cache_inflight.pop(key, None)
+            event.set()
+            return value
+        event.wait()
 
 def count_files(path):
     try:
-        return len([f for f in os.listdir(path) if os.path.isfile(os.path.join(path, f))])
+        with os.scandir(path) as entries:
+            return sum(1 for entry in entries if entry.is_file())
     except OSError:
         return 0
-
 
 def _open_detection_db_readonly():
     conn = sqlite3.connect("file:" + DETECTION_DB + "?mode=ro", uri=True, timeout=5)
@@ -294,51 +313,51 @@ def _scan_detections():
         for key, fixed_label in (("passwords", "email:password"), ("sensitive", None)):
             directory = DATA_DIRS[key] + "/" + source
             try:
-                names = os.listdir(directory)
+                iterator = os.scandir(directory)
             except OSError:
                 continue
-            for f in names:
-                path = os.path.join(directory, f)
-                try:
-                    if not os.path.isfile(path):
-                        continue
-                    if fixed_label:
-                        label = fixed_label
-                        paste_id = f
-                        if source == "sourcegraph":
-                            paste_id = _decode_sourcegraph_safe_id(f)
-                        elif source in ("huggingface", "github_activity"):
-                            paste_id = f.replace("--", "/")
-                    else:
-                        if source == "sourcegraph":
-                            match = re.match(
-                                r'^(.+?)_([A-Za-z0-9.-]+\.[A-Za-z]{2,}--.*)$', f
-                            )
-                            if match:
-                                label, safe_id = match.groups()
-                                paste_id = _decode_sourcegraph_safe_id(safe_id)
+            with iterator:
+                for entry in iterator:
+                    f = entry.name
+                    try:
+                        if not entry.is_file():
+                            continue
+                        if fixed_label:
+                            label = fixed_label
+                            paste_id = f
+                            if source == "sourcegraph":
+                                paste_id = _decode_sourcegraph_safe_id(f)
+                            elif source in ("huggingface", "github_activity"):
+                                paste_id = f.replace("--", "/")
+                        else:
+                            if source == "sourcegraph":
+                                match = re.match(
+                                    r'^(.+?)_([A-Za-z0-9.-]+\.[A-Za-z]{2,}--.*)$', f
+                                )
+                                if match:
+                                    label, safe_id = match.groups()
+                                    paste_id = _decode_sourcegraph_safe_id(safe_id)
+                                elif "_" in f:
+                                    label, paste_id = f.rsplit("_", 1)
+                                else:
+                                    label = f
+                                    paste_id = f
+                            elif source == "huggingface":
+                                label, paste_id = _split_huggingface_entry(f)
+                            elif source == "github_activity":
+                                label, paste_id = _split_github_activity_entry(f)
                             elif "_" in f:
                                 label, paste_id = f.rsplit("_", 1)
                             else:
                                 label = f
                                 paste_id = f
-                        elif source == "huggingface":
-                            label, paste_id = _split_huggingface_entry(f)
-                        elif source == "github_activity":
-                            label, paste_id = _split_github_activity_entry(f)
-                        elif "_" in f:
-                            label, paste_id = f.rsplit("_", 1)
-                        else:
-                            label = f
-                            paste_id = f
-                        if not label:
-                            label = f
-                    mtime = os.path.getmtime(path)
-                except (OSError, ValueError, TypeError):
-                    continue
-                entries.append((mtime, source, label, f, paste_id))
+                            if not label:
+                                label = f
+                        mtime = entry.stat().st_mtime
+                    except (OSError, ValueError, TypeError):
+                        continue
+                    entries.append((mtime, source, label, f, paste_id))
     return entries
-
 
 def _detection_snapshot():
     return _cached("detections", _scan_detections)
@@ -424,8 +443,7 @@ def _query_detection_db(kind, limit):
         return None
 
 
-def collect_top_types(limit=10):
-    """Count primary detection labels from SQLite, falling back to files."""
+def _collect_top_types(limit=10):
     db_rows = _query_detection_db("top", limit)
     if db_rows is not None:
         return db_rows
@@ -434,8 +452,13 @@ def collect_top_types(limit=10):
     return counts.most_common(limit)
 
 
-def collect_top_total():
-    """Return all primary detections for percentage denominators."""
+def collect_top_types(limit=10):
+    """Count primary detection labels from SQLite, falling back to files."""
+    limit = int(limit)
+    return _cached("top_types:" + str(limit), lambda: _collect_top_types(limit))
+
+
+def _collect_top_total():
     try:
         if not _ensure_detection_index():
             return None
@@ -455,11 +478,12 @@ def collect_top_total():
         return None
 
 
-def collect_recent(limit=10):
-    """Return recent primary detections from SQLite, falling back to files.
+def collect_top_total():
+    """Return all primary detections for percentage denominators."""
+    return _cached("top_total", _collect_top_total)
 
-    Tuple shape: (mtime, source, label, filename, severity, confidence, paste_id).
-    """
+
+def _collect_recent(limit=10):
     db_rows = _query_detection_db("recent", limit)
     if db_rows is not None:
         return [(ts, source, label, "", severity, confidence, paste_id)
@@ -468,6 +492,14 @@ def collect_recent(limit=10):
     return [(mtime, source, label, filename, None, None, paste_id)
             for mtime, source, label, filename, paste_id in entries[:limit]]
 
+
+def collect_recent(limit=10):
+    """Return recent primary detections from SQLite, falling back to files.
+
+    Tuple shape: (mtime, source, label, filename, severity, confidence, paste_id).
+    """
+    limit = int(limit)
+    return _cached("recent:" + str(limit), lambda: _collect_recent(limit))
 
 def _collect_stats():
     rows = []
@@ -566,8 +598,12 @@ def collect_detection_daily(days=ACTIVITY_DAYS, now=None):
 
 
 def _collect_activity(now=None):
+    explicit_now = now
     now = float(time.time() if now is None else now)
-    daily = collect_detection_daily(ACTIVITY_DAYS, now=now)
+    if explicit_now is None:
+        daily = collect_detection_daily(ACTIVITY_DAYS)
+    else:
+        daily = collect_detection_daily(ACTIVITY_DAYS, now=explicit_now)
     buckets = [
         {"date": date, "count": int(daily["counts"][date]["total"])}
         for date in daily["dates"]
@@ -584,7 +620,6 @@ def _collect_activity(now=None):
         "incomplete_last": True,
         "buckets": buckets,
     }
-
 
 def collect_activity(now=None):
     """Return daily counts of distinct pastes with primary detections."""

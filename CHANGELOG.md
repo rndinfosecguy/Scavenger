@@ -3,7 +3,7 @@
 ## 3.21.2 — 2027-01-01
 
 ### Fixed
-- **Dashboard scan resilience** — malformed hit filenames and files disappearing or becoming unreadable during scans no longer break dashboard rendering or backfill.
+- **Dashboard scan resilience and caching** — malformed hit filenames and files disappearing or becoming unreadable during scans no longer break dashboard rendering or backfill; concurrent cache misses now share one build, file counts use `scandir`, and top/recent/activity queries reuse cached results to avoid slow reload spikes.
 - **Backfill reliability** — locked or failed backfill attempts now use a retry cooldown, completed backfills clear cached detection/activity data, `/api/activity` triggers legacy backfill, and read-only checks avoid creating SQLite/tracker files.
 - **Dashboard routing and logging** — query strings and trailing slashes are accepted consistently; control/ANSI characters are sanitized from request logs; paste.gg recent links use the anonymous paste URL.
 - **Last-crawled handling** — unreadable timestamp files and future timestamps no longer cause errors or false “active” status.
