@@ -6,9 +6,9 @@ import time
 from bs4 import BeautifulSoup, SoupStrainer
 import requests
 from classes.utility import (
-    PASTE_ID_RE, ScavUtility, DatabaseTracker, banner, divider, is_permanent_http_status,
-    log, panel, save_paste, setup_signals, mark_crawled, disk_space_ok,
-    log_startup_storage_notice, maybe_apply_retention,
+    PASTE_ID_RE, ScavUtility, DatabaseTracker, atomic_write_bytes, banner, content_size,
+    divider, is_permanent_http_status, log, panel, save_paste, setup_signals,
+    mark_crawled, disk_space_ok, log_startup_storage_notice, maybe_apply_retention,
 )
 
 running = setup_signals()
@@ -107,15 +107,27 @@ while running[0]:
                             time.sleep(10)
                         continue
                     pastecontent = curPaste.content.decode('utf-8', errors='replace')
-                    if not disk_space_ok("pastebin " + paste_id, len(curPaste.content)):
+                    if not disk_space_ok("pastebin " + paste_id,
+                                         content_size(curPaste.content)):
                         disk_blocked = True
                         break
 
                     pastepath = "data/raw_pastes/pastebin/" + paste_id
-                    with open(pastepath, "wb") as f:
-                        f.write(curPaste.content)
+                    atomic_write_bytes(pastepath, curPaste.content)
+                    saved = save_paste(
+                        "pastebin", paste_id, pastepath, pastecontent, searchTerms
+                    )
+                    if saved is None:
+                        log("WARN", "pastebin " + paste_id
+                            + " deferred: disk space below minimum")
+                        try:
+                            os.remove(pastepath)
+                        except OSError:
+                            pass
+                        disk_blocked = True
+                        break
                     newcounter += 1
-                    hitcounter += save_paste("pastebin", paste_id, pastepath, pastecontent, searchTerms)
+                    hitcounter += saved
                     tracked.add(paste_id)
 
                     log("INFO", "sleeping 20s till the next paste")

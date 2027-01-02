@@ -13,9 +13,10 @@ import requests
 from classes.utility import (
     DEFAULT_UA, DETECTION_PROFILES, DOC_PATH_RE, KEYWORD_STRICT_SOURCES,
     MIN_CONFIDENCE_BY_SOURCE, RULE_PATH_RE, TEST_PATH_RE, DetectionStore,
-    ScavUtility, TransientFetchError, banner, divider, log, mark_crawled,
-    mark_primary_detections, save_paste, setup_signals, disk_space_ok,
-    log_startup_storage_notice, maybe_apply_retention, sanitize_filename,
+    DiskSpaceDeferred, ScavUtility, TransientFetchError, atomic_write_text,
+    banner, content_size, divider, log, mark_crawled, mark_primary_detections,
+    save_paste, setup_signals, disk_space_ok, log_startup_storage_notice,
+    maybe_apply_retention, sanitize_filename,
 )
 
 CONFIG_PATH = "configs/huggingface.json"
@@ -820,7 +821,7 @@ def process_repo(session, repo_type, repo_item, cfg, tools, search_terms,
             state.set_file(repo_type, repo_id, path, oid, paste_id)
             continue
         if not disk_space_ok("huggingface " + paste_id):
-            return newcounter, hitcounter, file_requests, True
+            raise DiskSpaceDeferred("huggingface disk space below minimum")
         log("INFO", "crawling huggingface " + paste_id)
         file_requests += 1
         try:
@@ -843,15 +844,14 @@ def process_repo(session, repo_type, repo_item, cfg, tools, search_terms,
             state.set_file(repo_type, repo_id, path, oid, paste_id)
             continue
 
-        if not disk_space_ok("huggingface " + paste_id, len(raw_text)):
-            return newcounter, hitcounter, file_requests, True
+        if not disk_space_ok("huggingface " + paste_id, content_size(raw_text)):
+            raise DiskSpaceDeferred("huggingface disk space below minimum")
         pastepath = "data/raw_pastes/huggingface/" + safe_id
         old_oid = known_files.get(path)
         if old_oid and old_oid != oid:
             _remove_old_hits(paste_id, safe_id)
         try:
-            with open(pastepath, "w", encoding="utf-8", errors="replace") as f:
-                f.write(raw_text)
+            atomic_write_text(pastepath, raw_text, encoding="utf-8", errors="replace")
         except OSError as e:
             log("ERROR", "Hugging Face write failed for " + paste_id + ": " + str(e))
             metrics["skipped"] += 1
@@ -886,6 +886,14 @@ def process_repo(session, repo_type, repo_item, cfg, tools, search_terms,
                 "huggingface", paste_id, pastepath, raw_text, search_terms,
                 path_context=paste_id, detections=fresh,
             )
+            if saved is None:
+                log("WARN", "Hugging Face " + paste_id
+                    + " deferred: disk space below minimum")
+                try:
+                    os.remove(pastepath)
+                except OSError:
+                    pass
+                raise DiskSpaceDeferred("huggingface save deferred")
             hitcounter += saved
             metrics["hits"] += saved
             if saved:
@@ -951,6 +959,7 @@ def main():
         processed_files = 0
         types_ok = 0
         stop_early = False
+        disk_blocked = False
         type_metrics = {repo_type: _new_type_metrics() for repo_type in cfg["repo_types"]}
 
         for repo_type in cfg["repo_types"]:
@@ -1022,6 +1031,13 @@ def main():
                         session, repo_type, repo_item, cfg, tools, search_terms,
                         state, limiter, running, remaining, tm,
                     )
+                except DiskSpaceDeferred as e:
+                    log("WARN", "Hugging Face " + repo_type + " " + repo_id
+                        + " deferred: " + str(e))
+                    type_complete = False
+                    disk_blocked = True
+                    stop_early = True
+                    break
                 except HuggingFaceBudgetExceeded:
                     log("WARN", "request budget reached while crawling " + repo_type + " " + repo_id)
                     type_complete = False
@@ -1055,6 +1071,10 @@ def main():
 
         if not running[0]:
             break
+        if disk_blocked:
+            log("WARN", "pass paused — disk space below minimum; retrying later")
+            _sleep(60, running)
+            continue
         if types_ok == 0:
             log("WARN", "no Hugging Face repo lists succeeded - backing off " + str(backoff) + "s")
             _sleep(backoff, running)

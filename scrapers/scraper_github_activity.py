@@ -11,9 +11,10 @@ from urllib.parse import quote
 import requests
 from classes.utility import (
     DEFAULT_UA, KEYWORD_STRICT_SOURCES, MIN_CONFIDENCE_BY_SOURCE, DatabaseTracker,
-    ScavUtility, TransientFetchError, banner, divider, log, mark_crawled,
-    mark_primary_detections, save_paste, setup_signals, disk_space_ok,
-    log_startup_storage_notice, maybe_apply_retention,
+    ScavUtility, TransientFetchError, atomic_write_text, banner, content_size,
+    divider, log, mark_crawled, mark_primary_detections, save_paste,
+    setup_signals, disk_space_ok, log_startup_storage_notice,
+    maybe_apply_retention,
 )
 
 CONFIG_PATH = "configs/github_activity.json"
@@ -416,12 +417,10 @@ def save_activity_item(paste_id, content, tools, search_terms, tracked, seen_val
             fresh_keys.add(key)
         fresh.append(detection)
     pastepath = "data/raw_pastes/github_activity/" + safe_id
-    if not disk_space_ok("github_activity " + paste_id,
-                         len(content.encode("utf-8", errors="replace"))):
-        return 0
+    if not disk_space_ok("github_activity " + paste_id, content_size(content)):
+        return None
     try:
-        with open(pastepath, "w", encoding="utf-8", errors="replace") as f:
-            f.write(content)
+        atomic_write_text(pastepath, content, encoding="utf-8", errors="replace")
     except OSError as e:
         log("ERROR", "GitHub activity write failed for " + paste_id + ": " + str(e))
         return 0
@@ -433,6 +432,15 @@ def save_activity_item(paste_id, content, tools, search_terms, tracked, seen_val
             "github_activity", paste_id, pastepath, content, search_terms,
             path_context=paste_id, detections=fresh,
         )
+        if saved is None:
+            log("WARN", "GitHub activity " + paste_id
+                + " deferred: disk space below minimum")
+            try:
+                os.remove(pastepath)
+            except OSError:
+                pass
+            metrics["fetched"] -= 1
+            return None
         metrics["hits"] += saved
         if saved:
             for key in fresh_keys:
@@ -501,6 +509,7 @@ def main():
         pass_ok = 0
         commits_processed = 0
         stop_early = False
+        disk_blocked = False
 
         # 1) Public events -> PushEvent -> commit patches
         events_capped = False
@@ -556,13 +565,18 @@ def main():
                         continue
                     metrics["commits"] += 1
                     try:
-                        save_activity_item(
+                        saved = save_activity_item(
                             key, content, tools, search_terms, tracked, seen_values,
                             metrics, cfg["max_file_bytes"],
                         )
                     except Exception as e:
                         log("ERROR", "GitHub activity commit save failed for " + key + ": " + str(e))
                         continue
+                    if saved is None:
+                        log("WARN", "github_activity pass deferred on disk space")
+                        disk_blocked = True
+                        stop_early = True
+                        break
                     backoff = 5
         except GitHubBudgetExceeded:
             log("WARN", "request budget reached while fetching GitHub events")
@@ -632,13 +646,18 @@ def main():
                     log("INFO", "crawling github_activity " + paste_id)
                     metrics["issues"] += 1
                     try:
-                        save_activity_item(
+                        saved = save_activity_item(
                             paste_id, content, tools, search_terms, tracked, seen_values,
                             metrics, cfg["max_file_bytes"],
                         )
                     except Exception as e:
                         log("ERROR", "GitHub activity issue save failed for " + paste_id + ": " + str(e))
                         continue
+                    if saved is None:
+                        log("WARN", "github_activity pass deferred on disk space")
+                        disk_blocked = True
+                        stop_early = True
+                        break
                     backoff = 5
 
         # 3) Optional code search (token required)
@@ -697,17 +716,26 @@ def main():
                         log("INFO", "crawling github_activity " + paste_id)
                         metrics["code"] += 1
                         try:
-                            save_activity_item(
+                            saved = save_activity_item(
                                 paste_id, text, tools, search_terms, tracked, seen_values,
                                 metrics, cfg["max_file_bytes"],
                             )
                         except Exception as e:
                             log("ERROR", "GitHub activity code save failed for " + paste_id + ": " + str(e))
                             continue
+                        if saved is None:
+                            log("WARN", "github_activity pass deferred on disk space")
+                            disk_blocked = True
+                            stop_early = True
+                            break
                         backoff = 5
 
         if not running[0]:
             break
+        if disk_blocked:
+            log("WARN", "pass paused — disk space below minimum; retrying later")
+            _sleep(60, running)
+            continue
         if pass_ok == 0:
             log("WARN", "no GitHub activity requests succeeded - backing off " + str(backoff) + "s")
             _sleep(backoff, running)

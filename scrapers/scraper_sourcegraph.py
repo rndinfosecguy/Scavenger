@@ -11,9 +11,9 @@ from urllib.parse import quote
 import requests
 from classes.utility import (
     DEFAULT_UA, MIN_CONFIDENCE_BY_SOURCE, DatabaseTracker, ScavUtility,
-    TransientFetchError, banner, divider, log, mark_crawled,
-    mark_primary_detections, save_paste, setup_signals, disk_space_ok,
-    log_startup_storage_notice, maybe_apply_retention,
+    TransientFetchError, atomic_write_text, banner, content_size, divider, log,
+    mark_crawled, mark_primary_detections, save_paste, setup_signals,
+    disk_space_ok, log_startup_storage_notice, maybe_apply_retention,
 )
 
 CONFIG_PATH = "configs/code_search.json"
@@ -300,12 +300,12 @@ def main():
                 log("INFO", "crawling sourcegraph " + result["repository"] + " " + result["path"])
                 try:
                     content = fetch_content(session, result, cfg["max_file_bytes"])
-                    if not disk_space_ok("sourcegraph " + result["path"], len(content)):
+                    if not disk_space_ok("sourcegraph " + result["path"],
+                                         content_size(content)):
                         disk_blocked = True
                         break
                     pastepath = "data/raw_pastes/sourcegraph/" + safe_id
-                    with open(pastepath, "w", encoding="utf-8", errors="replace") as f:
-                        f.write(content)
+                    atomic_write_text(pastepath, content, encoding="utf-8", errors="replace")
                     newcounter += 1
                     detections = tools.analyze_detections(
                         content.splitlines(),
@@ -331,6 +331,16 @@ def main():
                             "sourcegraph", paste_id, pastepath, content, search_terms,
                             path_context=paste_id, detections=fresh,
                         )
+                        if saved is None:
+                            log("WARN", "sourcegraph " + paste_id
+                                + " deferred: disk space below minimum")
+                            try:
+                                os.remove(pastepath)
+                            except OSError:
+                                pass
+                            newcounter -= 1
+                            disk_blocked = True
+                            break
                         hitcounter += saved
                         if saved:
                             for key in fresh_keys:

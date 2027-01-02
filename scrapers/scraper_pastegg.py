@@ -7,9 +7,9 @@ import time
 
 import requests
 from classes.utility import (
-    ScavUtility, DatabaseTracker, banner, divider, is_permanent_http_status, log,
-    save_paste, setup_signals, mark_crawled, disk_space_ok, log_startup_storage_notice,
-    maybe_apply_retention,
+    ScavUtility, DatabaseTracker, atomic_write_text, banner, content_size, divider,
+    is_permanent_http_status, log, save_paste, setup_signals, mark_crawled,
+    disk_space_ok, log_startup_storage_notice, maybe_apply_retention,
 )
 
 running = setup_signals()
@@ -137,17 +137,23 @@ while running[0]:
                 content = "\n".join(content_parts)
                 del content_parts
 
-                if not disk_space_ok("pastegg " + paste_id,
-                                     len(content.encode("utf-8", errors="replace"))):
+                if not disk_space_ok("pastegg " + paste_id, content_size(content)):
                     disk_blocked = True
                     break
                 pastepath = "data/raw_pastes/pastegg/" + paste_id
-                with open(pastepath, "w") as f:
-                    f.write(content)
+                atomic_write_text(pastepath, content)
+                saved = save_paste("pastegg", paste_id, pastepath, content, searchTerms)
+                if saved is None:
+                    log("WARN", "pastegg " + paste_id + " deferred: disk space below minimum")
+                    try:
+                        os.remove(pastepath)
+                    except OSError:
+                        pass
+                    disk_blocked = True
+                    break
                 tracked.add(paste_id)
                 newcounter += 1
-
-                hitcounter += save_paste("pastegg", paste_id, pastepath, content, searchTerms)
+                hitcounter += saved
                 del content
 
                 time.sleep(random.randint(5, 10))

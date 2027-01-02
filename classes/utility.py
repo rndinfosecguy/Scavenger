@@ -324,6 +324,48 @@ class TransientFetchError(Exception):
     """Raised when a paste fetch failed in a way that should be retried later."""
 
 
+class DiskSpaceDeferred(Exception):
+    """Raised when work must stop and retry after free disk space recovers."""
+
+
+def content_size(content):
+    if isinstance(content, str):
+        return len(content.encode("utf-8", errors="replace"))
+    try:
+        return len(content)
+    except TypeError:
+        return 0
+
+
+def _atomic_write(path, content, mode, encoding=None, errors=None):
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    tmp = path + ".tmp." + str(os.getpid()) + "." + str(time.time_ns())
+    try:
+        if "b" in mode:
+            with open(tmp, mode) as f:
+                f.write(content)
+        else:
+            with open(tmp, mode, encoding=encoding, errors=errors) as f:
+                f.write(content)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def atomic_write_text(path, content, encoding="utf-8", errors="replace"):
+    _atomic_write(path, content, "w", encoding=encoding, errors=errors)
+
+
+def atomic_write_bytes(path, content):
+    _atomic_write(path, content, "wb")
+
+
 def is_permanent_http_status(status_code):
     """Return True for HTTP responses that will never succeed on retry."""
     return status_code in (404, 410)
@@ -1259,9 +1301,6 @@ def save_paste(source_dir, paste_id, pastepath, content, search_terms,
             strict_keywords=source_dir in KEYWORD_STRICT_SOURCES,
             min_confidence=MIN_CONFIDENCE_BY_SOURCE.get(source_dir, 0),
         )
-    if not disk_space_ok("save_paste " + source_dir,
-                         len(content) if isinstance(content, str) else 0):
-        return 0
     detections = list(detections)
     matches = [(d.category, d.value, d.bucket) for d in detections]
 
@@ -1270,10 +1309,15 @@ def save_paste(source_dir, paste_id, pastepath, content, search_terms,
 
     passwords = [m for m in matches if m[2] == "passwords"]
     sensitive = [m for m in matches if m[2] == "sensitive"]
+    if (passwords or sensitive) and not disk_space_ok(
+            "save_paste " + source_dir, content_size(content)):
+        return None
     hitcounter = 0
     if passwords:
         hitcounter = 1
-        shutil.copy2(pastepath, "data/files_with_passwords/" + source_dir + "/.")
+        dest_dir = "data/files_with_passwords/" + source_dir
+        os.makedirs(dest_dir, exist_ok=True)
+        shutil.copy2(pastepath, dest_dir + "/.")
         log("OK", "credentials saved to data/files_with_passwords/" + source_dir + "/ (" + paste_id + ")")
     elif sensitive:
         hitcounter = 1
@@ -1282,7 +1326,9 @@ def save_paste(source_dir, paste_id, pastepath, content, search_terms,
             label = sanitize_filename("keyword_" + val)
         else:
             label = sanitize_filename(cat)
-        shutil.copy2(pastepath, "data/otherSensitivePastes/" + source_dir + "/" + label + "_" + safe_id)
+        dest_dir = "data/otherSensitivePastes/" + source_dir
+        os.makedirs(dest_dir, exist_ok=True)
+        shutil.copy2(pastepath, dest_dir + "/" + label + "_" + safe_id)
         log("OK", "sensitive data saved to data/otherSensitivePastes/" + source_dir + "/ (" + paste_id + ")")
 
     if detections:
@@ -1303,6 +1349,8 @@ def setup_signals():
         raise KeyboardInterrupt()
     signal.signal(signal.SIGINT, handler)
     signal.signal(signal.SIGTERM, handler)
+    if hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, handler)
     return flag
 
 
@@ -1423,7 +1471,7 @@ def run_scraper(
                     continue
                 seen.add(pid)
 
-                if tracked.has(pid) or os.path.exists("data/raw_pastes/" + sdir + "/" + safe_pid):
+                if tracked.has(pid):
                     continue
 
                 if not disk_space_ok(source_name + " " + pid):
@@ -1444,16 +1492,24 @@ def run_scraper(
                         continue
 
                     if not disk_space_ok(source_name + " " + pid,
-                                         len(content) if isinstance(content, str) else 0):
+                                         content_size(content)):
                         disk_blocked = True
                         break
                     pastepath = "data/raw_pastes/" + sdir + "/" + safe_pid
-                    with open(pastepath, "w") as f:
-                        f.write(content)
+                    atomic_write_text(pastepath, content)
+                    saved = save_paste(sdir, pid, pastepath, content, search_terms)
+                    if saved is None:
+                        log("WARN", source_name + " " + pid
+                            + " deferred: disk space below minimum")
+                        try:
+                            os.remove(pastepath)
+                        except OSError:
+                            pass
+                        disk_blocked = True
+                        break
                     tracked.add(pid)
                     newcounter += 1
-
-                    hitcounter += save_paste(sdir, pid, pastepath, content, search_terms)
+                    hitcounter += saved
 
                     time.sleep(random.randint(*item_sleep))
                 except Exception as e:
@@ -1463,6 +1519,8 @@ def run_scraper(
 
             if disk_blocked:
                 log("WARN", "pass paused — disk space below minimum; retrying later")
+                if per_pass_session and running[0]:
+                    del session
                 time.sleep(60)
                 continue
 

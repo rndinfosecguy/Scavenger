@@ -7,12 +7,18 @@ modifying, moving, or renaming any paste files.
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+REPO_ROOT = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, REPO_ROOT)
 
 from classes.utility import DETECTION_DB, backfill_detection_index, log
 
 
 def main():
+    try:
+        os.chdir(REPO_ROOT)
+    except OSError as e:
+        log("ERROR", "cannot change to repository root: " + str(e))
+        return 1
     try:
         result = backfill_detection_index()
     except Exception as e:

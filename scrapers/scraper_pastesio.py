@@ -10,9 +10,9 @@ import time
 
 import requests
 from classes.utility import (
-    ScavUtility, DatabaseTracker, banner, log, save_paste,
-    setup_signals, mark_crawled, disk_space_ok, log_startup_storage_notice,
-    maybe_apply_retention,
+    ScavUtility, DatabaseTracker, atomic_write_text, banner, content_size, log,
+    save_paste, setup_signals, mark_crawled, disk_space_ok,
+    log_startup_storage_notice, maybe_apply_retention,
 )
 
 running = setup_signals()
@@ -64,17 +64,20 @@ def handle(response):
             log("WARN", "skipping unsupported pastes.io slug " + repr(paste_id))
             return True
         pastepath = "data/raw_pastes/pastesio/" + paste_id
-        if os.path.exists(pastepath):
-            return True
-
         content = data["success"]["content"]
-        if not disk_space_ok("pastesio " + paste_id, len(content)):
+        if not disk_space_ok("pastesio " + paste_id, content_size(content)):
             return True
         log("OK", "hit — " + paste_id)
-        with open(pastepath, "w") as f:
-            f.write(content)
+        atomic_write_text(pastepath, content)
 
-        save_paste("pastesio", paste_id, pastepath, content, searchTerms)
+        saved = save_paste("pastesio", paste_id, pastepath, content, searchTerms)
+        if saved is None:
+            log("WARN", "pastesio " + paste_id + " deferred: disk space below minimum")
+            try:
+                os.remove(pastepath)
+            except OSError:
+                pass
+            return "deferred"
         tried.add(paste_id)
         return True
 
@@ -135,7 +138,11 @@ while running[0]:
         elif resp.status_code == 404:
             tried.add(pid)
             log("INFO", "trying " + pid + " — miss")
-        handle(resp)
+        result = handle(resp)
+        if result == "deferred":
+            log("WARN", "pass paused — disk space below minimum; retrying later")
+            time.sleep(60)
+            continue
         mark_crawled("pastesio")
         time.sleep(random.randint(5, 10))
     except Exception as e:

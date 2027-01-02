@@ -10,9 +10,9 @@ import requests
 from bs4 import BeautifulSoup, SoupStrainer
 
 from classes.utility import (
-    DatabaseTracker, ScavUtility, banner, divider, is_permanent_http_status, log,
-    save_paste, setup_signals, mark_crawled, disk_space_ok, log_startup_storage_notice,
-    maybe_apply_retention,
+    DatabaseTracker, ScavUtility, atomic_write_text, banner, divider,
+    is_permanent_http_status, log, save_paste, setup_signals, mark_crawled,
+    disk_space_ok, log_startup_storage_notice, maybe_apply_retention,
 )
 
 running = setup_signals()
@@ -109,11 +109,18 @@ while running[0]:
                     disk_blocked = True
                     break
                 pastepath = "data/raw_pastes/github/" + gist_id
-                with open(pastepath, "w") as f:
-                    f.write(content)
+                atomic_write_text(pastepath, content)
+                saved = save_paste("github", gist_id, pastepath, content, searchTerms)
+                if saved is None:
+                    log("WARN", "github " + gist_id + " deferred: disk space below minimum")
+                    try:
+                        os.remove(pastepath)
+                    except OSError:
+                        pass
+                    disk_blocked = True
+                    break
                 newcounter += 1
-
-                hitcounter += save_paste("github", gist_id, pastepath, content, searchTerms)
+                hitcounter += saved
                 del content
                 tracked.add(gist_id)
 

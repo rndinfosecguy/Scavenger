@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.21.3 — 2027-01-02
+
+### Fixed
+- **Storage write and purge safety** — raw paste writes are atomic and hit directories are created automatically; disk-refused hit saves are deferred instead of marking pastes processed; scrapers restart writes cleanly after disk pressure and no longer skip incomplete raw files; CLI/backfill paths anchor to the repository root; purge aborts when session state is unknown or writers do not exit, and shutdown handlers cover `SIGHUP`.
+
 ## 3.21.2 — 2027-01-01
 
 ### Fixed

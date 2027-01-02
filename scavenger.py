@@ -83,6 +83,10 @@ YEAR_SECONDS = 365 * 86400
 DASHBOARD_URL = "https://127.0.0.1:8080/"
 
 
+def _repo_root():
+    return os.path.dirname(os.path.abspath(__file__))
+
+
 def _help_text(flag, items):
     for item in items:
         if item[0] == flag:
@@ -217,6 +221,43 @@ def _session_state(session_name):
     return result.returncode == 0
 
 
+def _session_process_groups(session_name):
+    try:
+        result = subprocess.run(
+            ["tmux", "list-panes", "-t", session_name, "-F", "#{pane_pid}"],
+            capture_output=True, text=True, timeout=5,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return []
+    if result.returncode != 0:
+        return []
+    groups = []
+    for line in result.stdout.splitlines():
+        line = line.strip()
+        if not line.isdigit():
+            continue
+        pid = int(line)
+        try:
+            group = os.getpgid(pid)
+        except OSError:
+            group = pid
+        if group not in groups:
+            groups.append(group)
+    return groups
+
+
+def _process_group_alive(group):
+    try:
+        os.killpg(group, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
 def _dashboard_online(timeout=2):
     """Return True if the dashboard responds over HTTPS with a successful status."""
     context = ssl.create_default_context()
@@ -238,7 +279,7 @@ def _start_tmux(session_name, script_file, module_name):
     if state is None:
         log("ERROR", "tmux not installed - cannot launch " + module_name)
         return False
-    repo_root = os.path.dirname(os.path.abspath(__file__))
+    repo_root = _repo_root()
     command = ("cd " + shlex.quote(repo_root) + " && python3 "
                + shlex.quote(script_file))
     try:
@@ -266,6 +307,7 @@ def _stop_tmux(session_name, module_name):
     if not state:
         log("INFO", module_name + " already stopped  [" + session_name + "]")
         return True
+    process_groups = _session_process_groups(session_name)
     try:
         result = subprocess.run(["tmux", "kill-session", "-t", session_name],
                                 capture_output=True, text=True, timeout=5)
@@ -277,6 +319,14 @@ def _stop_tmux(session_name, module_name):
         return False
     if result.returncode != 0:
         log("ERROR", "failed to stop " + module_name + ": " + result.stderr.strip())
+        return False
+    alive = [group for group in process_groups if _process_group_alive(group)]
+    deadline = time.time() + 10
+    while alive and time.time() < deadline:
+        time.sleep(0.1)
+        alive = [group for group in alive if _process_group_alive(group)]
+    if alive:
+        log("WARN", module_name + " did not exit after stop  [" + session_name + "]")
         return False
     log("OK", "stopped " + module_name + "  [" + session_name + "]")
     return True
@@ -632,11 +682,27 @@ def _purge_all_data():
         print(_paint("Purge cancelled.", Fore.YELLOW))
         return False
     records = _session_records()
-    running = [record for record in records if _session_state(record["session"]) is True]
+    states = []
+    for record in records:
+        state = _session_state(record["session"])
+        if state is None:
+            print(_paint("ERROR: cannot determine tmux session state; purge aborted.",
+                         Fore.RED, Style.BRIGHT))
+            return False
+        states.append((record, state))
+    running = [record for record, state in states if state]
     if running:
         print(_paint("Stopping running Scavenger sessions...", Fore.CYAN))
-        if not _stop_sessions(records):
+        if not _stop_sessions(running):
             print(_paint("ERROR: could not stop all Scavenger sessions; purge aborted.",
+                         Fore.RED, Style.BRIGHT))
+            return False
+        still_running = [
+            record for record in running
+            if _session_state(record["session"]) is not False
+        ]
+        if still_running:
+            print(_paint("ERROR: Scavenger sessions are still active; purge aborted.",
                          Fore.RED, Style.BRIGHT))
             return False
     result = purge_runtime_data()
@@ -653,6 +719,7 @@ def _purge_all_data():
 
 
 def main():
+    os.chdir(_repo_root())
     parser = _build_parser()
     args = parser.parse_args()
 
