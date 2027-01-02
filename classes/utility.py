@@ -9,6 +9,7 @@ import re
 import shutil
 import signal
 import sqlite3
+import subprocess
 import time
 import zipfile
 from dataclasses import dataclass, replace
@@ -1284,6 +1285,112 @@ def mark_crawled(source_name):
             f.write(str(time.time()))
     except OSError:
         pass
+
+
+CRAWL_INTERVALS = {
+    "pastebin": 300,
+    "pastesio": 10,
+    "github": 240,
+    "dpaste": 180,
+    "pastecode": 180,
+    "gitlab": 240,
+    "ideone": 180,
+    "pastegg": 180,
+    "sourcegraph": 1800,
+    "huggingface": 1800,
+    "github_activity": 1800,
+}
+CRAWL_CONFIG_INTERVALS = {
+    "sourcegraph": ("configs/code_search.json", 1800),
+    "huggingface": ("configs/huggingface.json", 1800),
+    "github_activity": ("configs/github_activity.json", 1800),
+}
+SOURCE_SESSIONS = {
+    "pastebin": ("s-pastebin-archive", "s-pastebin-track"),
+    "pastesio": ("s-pastesio",),
+    "github": ("s-github",),
+    "dpaste": ("s-dpaste",),
+    "pastecode": ("s-pastecode",),
+    "gitlab": ("s-gitlab",),
+    "ideone": ("s-ideone",),
+    "pastegg": ("s-pastegg",),
+    "sourcegraph": ("s-sourcegraph",),
+    "huggingface": ("s-huggingface",),
+    "github_activity": ("s-github-activity",),
+}
+
+
+def running_tmux_sessions(timeout=2):
+    """Return active tmux session names, or None when tmux is unavailable."""
+    try:
+        result = subprocess.run(
+            ["tmux", "list-sessions", "-F", "#{session_name}"],
+            capture_output=True, text=True, timeout=timeout,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+        return None
+    if result.returncode != 0:
+        return set()
+    return {line.strip() for line in result.stdout.splitlines() if line.strip()}
+
+
+def crawl_interval_seconds(source, running_sessions=None):
+    if source == "pastebin":
+        if running_sessions is not None:
+            if "s-pastebin-archive" in running_sessions:
+                return float(CRAWL_INTERVALS["pastebin"])
+            if "s-pastebin-track" in running_sessions:
+                return 10800.0
+        return float(CRAWL_INTERVALS["pastebin"])
+    config = CRAWL_CONFIG_INTERVALS.get(source)
+    if config:
+        path, default = config
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            value = data.get("pass_sleep") if isinstance(data, dict) else None
+            if (isinstance(value, (int, float)) and not isinstance(value, bool)
+                    and value > 0):
+                return float(value)
+        except (OSError, ValueError, TypeError):
+            pass
+        return float(default)
+    return float(CRAWL_INTERVALS.get(source, 300))
+
+
+def _format_wait(seconds):
+    seconds = max(0.0, float(seconds))
+    if seconds < 60:
+        return "<1m"
+    minutes = int((seconds + 59) // 60)
+    if minutes < 60:
+        return str(minutes) + "m"
+    hours, rem = divmod(minutes, 60)
+    if hours < 24:
+        return str(hours) + "h" + (" " + str(rem) + "m" if rem else "")
+    days, hours = divmod(hours, 24)
+    return str(days) + "d" + (" " + str(hours) + "h" if hours else "")
+
+
+def next_crawl_info(source, last_ts, now=None, running_sessions=None):
+    """Return (display text, sort timestamp, is_crawling_now)."""
+    now = time.time() if now is None else float(now)
+    sessions = SOURCE_SESSIONS.get(source)
+    running = None
+    if running_sessions is not None and sessions:
+        running = any(session in running_sessions for session in sessions)
+    if running is False:
+        return "stopped", 0.0, False
+    if not last_ts:
+        return ("starting up" if running else "never"), 0.0, False
+    interval = crawl_interval_seconds(source, running_sessions)
+    next_ts = float(last_ts) + interval
+    remaining = next_ts - now
+    if running and remaining <= 0:
+        return "crawling now", next_ts, True
+    if remaining <= 0:
+        return "due now", next_ts, False
+    return "in " + _format_wait(remaining), next_ts, False
 
 
 def save_paste(source_dir, paste_id, pastepath, content, search_terms,

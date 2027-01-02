@@ -29,6 +29,8 @@ from classes.utility import (
     ensure_detection_backfill,
     log as utility_log,
     maybe_apply_retention,
+    next_crawl_info,
+    running_tmux_sessions,
 )
 
 PORT = 8080
@@ -206,6 +208,10 @@ def _cached(key, builder, ttl=None):
             event.set()
             return value
         event.wait()
+
+def _running_sessions():
+    return _cached("tmux_sessions", running_tmux_sessions, ttl=5)
+
 
 def count_files(path):
     try:
@@ -769,6 +775,8 @@ def _activity_range_buttons(activity):
 
 def build_page():
     rows, totals, pio = collect_stats()
+    now = time.time()
+    running_sessions = _running_sessions()
 
     def fm(v):
         return f"{v:,}"
@@ -867,7 +875,7 @@ def build_page():
         '<button type="button" class="sort-btn" data-sort="sec" aria-label="Sort by sensitive files">Sensitive files'
         '<span class="sort-indicator" aria-hidden="true"></span></button></span>'
         '<span class="src-cell src-cell-last" role="columnheader" aria-sort="none">'
-        '<button type="button" class="sort-btn" data-sort="last" aria-label="Sort by last activity">Last activity'
+        '<button type="button" class="sort-btn" data-sort="next" aria-label="Sort by next crawl">Next crawl'
         '<span class="sort-indicator" aria-hidden="true"></span></button></span>'
         '<span class="src-cell src-cell-status" role="columnheader" aria-sort="none">'
         '<button type="button" class="sort-btn" data-sort="status" aria-label="Sort by status">Status'
@@ -895,6 +903,9 @@ def build_page():
         status_dot = ('<span class="' + status_class + '" data-field="state">'
                       + status_text + '</span>')
         last_ts, last_str = get_last_crawled(name)
+        next_str, next_ts, crawling = next_crawl_info(
+            name, last_ts, now=now, running_sessions=running_sessions
+        )
         tries = ""
         if name == "pastesio":
             tries_hidden = "" if pio else ' style="display: none;"'
@@ -911,8 +922,10 @@ def build_page():
             + "<span class=\"src-cell src-cell-num pw" + (" is-zero" if pw == 0 else "") + "\" data-field=\"pw\" data-label=\"Password files\">" + fm(pw) + "</span>"
             + "<span class=\"src-cell src-cell-num sec" + (" is-zero" if sec == 0 else "") + "\" data-field=\"sec\" data-label=\"Sensitive files\">" + fm(sec) + "</span>"
             + "</span>"
-            + "<span class=\"src-cell src-cell-last\" data-label=\"Last activity\">"
-            + "<span class=\"crawled-at\" data-field=\"last\" data-sort-value=\"" + str(last_ts) + "\">" + last_str + "</span>"
+            + "<span class=\"src-cell src-cell-last\" data-label=\"Next crawl\">"
+            + "<span class=\"crawled-at" + (" is-crawling" if crawling else "")
+            + "\" data-field=\"next\" data-sort-value=\"" + str(next_ts)
+            + "\">" + html.escape(next_str) + "</span>"
             + "</span>"
             + "<span class=\"src-cell src-cell-status\" data-label=\"Status\">"
             + status_dot
@@ -1497,6 +1510,7 @@ def build_page():
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
   }
+  .crawled-at.is-crawling { color: var(--green); font-weight: 600; }
 
   /* ===== ANALYSIS ===== */
   .analysis-grid {
@@ -2531,7 +2545,7 @@ var sourceSortKey=null,sourceSortDir=1;
 function sourceSortValue(row,key){
 if(key==='name'){return (row.getAttribute('data-source-label')||'').toLowerCase();}
 if(key==='status'){var st=row.getAttribute('data-status')||'unknown';return st==='active'?0:(st==='stale'?1:2);}
-if(key==='last'){var el=row.querySelector('[data-field="last"]');var v=el?parseFloat(el.getAttribute('data-sort-value')):0;return isNaN(v)?0:v;}
+if(key==='next'){var el=row.querySelector('[data-field="next"]');var v=el?parseFloat(el.getAttribute('data-sort-value')):0;return isNaN(v)?0:v;}
 var el=row.querySelector('[data-field="'+key+'"]');if(!el)return 0;var n=parseFloat(el.textContent.replace(/,/g,''));return isNaN(n)?0:n;
 }
 function applySourceSort(){
@@ -2600,8 +2614,8 @@ row.setAttribute('data-status',status);
 setSourceNum(row,'raw',s.raw);
 setSourceNum(row,'pw',s.pw);
 setSourceNum(row,'sec',s.sec);
-var lastEl=row.querySelector('[data-field="last"]');
-if(lastEl){lastEl.textContent=s.last;if(s.last_ts!==undefined)lastEl.setAttribute('data-sort-value',String(s.last_ts));}
+var lastEl=row.querySelector('[data-field="next"]');
+if(lastEl){lastEl.textContent=s.next||s.last||'';var ns=(s.next_ts!==undefined)?s.next_ts:s.last_ts;if(ns!==undefined)lastEl.setAttribute('data-sort-value',String(ns));lastEl.classList.toggle('is-crawling',!!s.crawling);}
 var dot=row.querySelector('[data-field="state"]');
 if(dot&&previousStatus!==status){dot.className='dot-'+status;dot.textContent=status.charAt(0).toUpperCase()+status.slice(1);}
 }
@@ -2745,6 +2759,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         """Serve /api/stats as JSON for the live-update script."""
         import json
         rows, totals, pio = collect_stats()
+        running_sessions = _running_sessions()
+        now = time.time()
         sources = []
         active_count = 0
         stale_count = 0
@@ -2759,6 +2775,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 unknown_count += 1
             online = status == "active"
             last_ts, last_str = get_last_crawled(name)
+            next_str, next_ts, crawling = next_crawl_info(
+                name, last_ts, now=now, running_sessions=running_sessions
+            )
             sources.append({
                 "name": name,
                 "display": SOURCE_LABELS.get(name, name),
@@ -2769,6 +2788,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "status": status,
                 "last": last_str,
                 "last_ts": last_ts,
+                "next": next_str,
+                "next_ts": next_ts,
+                "crawling": crawling,
             })
         top_types = [{"label": lab, "count": cnt} for lab, cnt in collect_top_types(10)]
         top_denominator = collect_top_total()

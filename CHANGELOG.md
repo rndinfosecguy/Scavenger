@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.22.0 — 2027-01-02
+
+### Added
+- **Next crawl countdown and crawl activity** — the dashboard sources table and `scavenger.py --status` now show the next crawl countdown (`in Xm`, `in Xh`, `due now`, `crawling now`, `stopped`, `never`) based on each scraper's configured/default pass interval. The dashboard highlights `crawling now` when the managed tmux session is active and a crawl is due, and checks tmux sessions with a short 5-second cache.
+
+### Changed
+- **Dashboard sources column** — replaced Last activity with Next crawl in both dashboard variants, including sorting and live `/api/stats` updates; the API also exposes `next`, `next_ts`, and `crawling` fields.
+
 ## 3.21.3 — 2027-01-02
 
 ### Fixed

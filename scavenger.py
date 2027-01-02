@@ -9,7 +9,7 @@ import sys
 import time
 import urllib.request
 
-from classes.utility import DETECTION_SOURCES, Fore, Style
+from classes.utility import DETECTION_SOURCES, Fore, Style, next_crawl_info
 
 RESET = Style.RESET_ALL
 _SOURCE_SET = set(DETECTION_SOURCES)
@@ -403,17 +403,29 @@ def _selected_sessions(args):
 def _show_status(records):
     from classes.utility import panel
     now = time.time()
-    rows = []
+    session_states = []
+    active_sessions = set()
+    tmux_known = True
     for rec in records:
-        source = rec["source"]
         tmux = _session_state(rec["session"])
+        if tmux is None:
+            tmux_known = False
+        elif tmux:
+            active_sessions.add(rec["session"])
+        session_states.append((rec, tmux))
+    running_sessions = active_sessions if tmux_known else None
+    rows = []
+    for rec, tmux in session_states:
+        source = rec["source"]
         tmux_str = "unknown" if tmux is None else ("running" if tmux else "stopped")
         if source:
             ts = _read_last_crawled(source)
-            last = _format_age(ts)
+            next_str, _next_ts, _crawling = next_crawl_info(
+                source, ts, now=now, running_sessions=running_sessions
+            )
             state = "online" if ts and (now - ts) < 3600 else "offline"
         elif rec["name"] == "dashboard":
-            last = "-"
+            next_str = "-"
             if tmux is True:
                 state = "online" if _dashboard_online() else "unreachable"
             elif tmux is False:
@@ -421,16 +433,16 @@ def _show_status(records):
             else:
                 state = "unknown"
         else:
-            last = "-"
+            next_str = "-"
             state = "-"
-        rows.append((rec["name"], "-" + rec["flag"], rec["session"], tmux_str, last, state))
+        rows.append((rec["name"], "-" + rec["flag"], rec["session"], tmux_str, next_str, state))
 
-    headers = ("module", "flag", "session", "tmux", "last crawl", "state")
+    headers = ("module", "flag", "session", "tmux", "next crawl", "state")
     widths = [max(len(str(row[i])) for row in [headers] + rows) for i in range(6)]
     lines = ["  ".join(_cell(value, widths[i], color=Fore.CYAN, style=Style.BRIGHT)
                               for i, value in enumerate(headers))]
     for row in rows:
-        name, flag, session, tmux_str, last, state = row
+        name, flag, session, tmux_str, next_str, state = row
         tmux_color = Fore.GREEN if tmux_str == "running" else Fore.YELLOW
         if state == "online":
             state_color = Fore.GREEN
@@ -440,12 +452,13 @@ def _show_status(records):
             state_color = Fore.YELLOW
         else:
             state_color = Style.DIM
+        next_color = Fore.GREEN if next_str == "crawling now" else ""
         lines.append("  ".join([
             _cell(name, widths[0], style=Style.BRIGHT),
             _cell(flag, widths[1], color=Fore.YELLOW),
             _cell(session, widths[2], style=Style.DIM),
             _cell(tmux_str, widths[3], color=tmux_color),
-            _cell(last, widths[4]),
+            _cell(next_str, widths[4], color=next_color),
             _cell(state, widths[5], color=state_color),
         ]))
     panel(_section("scavenger status"), *lines,
